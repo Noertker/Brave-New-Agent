@@ -1,0 +1,13 @@
+{
+  "name": "brave-new-agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @bna/server dev",
+    "start": "pnpm --filter @bna/server start",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

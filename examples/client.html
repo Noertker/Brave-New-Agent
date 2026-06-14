@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Brave New Agent — test client</title>
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 680px; margin: 2rem auto; padding: 0 1rem; }
+      #log { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; height: 60vh; overflow-y: auto; }
+      .msg { margin: .4rem 0; padding: .4rem .6rem; border-radius: 6px; }
+      .user { background: #eef; }
+      .output { background: #efe; }
+      .flagged { background: #ffd; }
+      .blocked { background: #fdd; }
+      .escalated { background: #fcc; font-weight: 600; }
+      .error { background: #fbb; color: #900; }
+      .meta { font-size: 12px; color: #666; }
+      form { display: flex; gap: .5rem; margin-top: .75rem; }
+      input { flex: 1; padding: .5rem; }
+      button { padding: .5rem 1rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Brave New Agent</h1>
+    <p class="meta">
+      Connect to <code id="url">ws://localhost:8080/ws</code> —
+      <span id="status">disconnected</span>
+    </p>
+    <div id="log"></div>
+    <form id="form">
+      <input id="input" autocomplete="off" placeholder="Say something…" />
+      <button>Send</button>
+    </form>
+
+    <script>
+      const log = document.getElementById("log");
+      const status = document.getElementById("status");
+      const params = new URLSearchParams(location.search);
+      const url = params.get("url") || "ws://localhost:8080/ws";
+      document.getElementById("url").textContent = url;
+
+      function add(cls, text, meta) {
+        const el = document.createElement("div");
+        el.className = "msg " + cls;
+        el.textContent = text;
+        if (meta) {
+          const m = document.createElement("div");
+          m.className = "meta";
+          m.textContent = meta;
+          el.appendChild(m);
+        }
+        log.appendChild(el);
+        log.scrollTop = log.scrollHeight;
+      }
+
+      const ws = new WebSocket(url);
+      ws.onopen = () => (status.textContent = "connected");
+      ws.onclose = () => (status.textContent = "closed");
+      ws.onerror = () => (status.textContent = "error");
+      ws.onmessage = (ev) => {
+        const m = JSON.parse(ev.data);
+        switch (m.type) {
+          case "output": add("output", m.content); break;
+          case "flagged": add("flagged", m.content, "FLAGGED: " + m.reason); break;
+          case "blocked": add("blocked", m.content, "BLOCKED: " + m.reason); break;
+          case "escalated": add("escalated", "[session paused]", "ESCALATED: " + m.reason); break;
+          case "error": add("error", m.message); break;
+        }
+      };
+
+      document.getElementById("form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const input = document.getElementById("input");
+        const content = input.value.trim();
+        if (!content) return;
+        add("user", content);
+        ws.send(JSON.stringify({ type: "input", content }));
+        input.value = "";
+      });
+    </script>
+  </body>
+</html>

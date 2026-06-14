@@ -1,0 +1,34 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    environment:
+      - PORT=8080
+      - INFERENCE_PROVIDER=${INFERENCE_PROVIDER:-anthropic}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - PRIMARY_MODEL=${PRIMARY_MODEL:-}
+      - RED_TEAM_MODEL=${RED_TEAM_MODEL:-}
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - MAX_CONCURRENCY=${MAX_CONCURRENCY:-16}
+    ports:
+      - "8080:8080"
+
+  # Redis is not wired into the MVP yet. It's here for the horizontal-scaling
+  # step (shared session state + sticky routing). Safe to ignore for now.
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  # Local self-hosted models. Opt in with: docker compose --profile local up
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+
+volumes:
+  ollama:

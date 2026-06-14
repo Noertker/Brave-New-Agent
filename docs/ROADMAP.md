@@ -1,0 +1,52 @@
+# Roadmap
+
+## Done — working skeleton
+
+- pnpm monorepo: `apps/server` + `packages/shared`.
+- In-process `EventBus` and `AgentNode` base.
+- Pipeline: `PrimaryAgent` → `RedTeamAgent` → `Arbitrator`, end to end.
+- `InferenceProvider` seam with Claude API + local OpenAI-compatible impls,
+  semaphore-bounded.
+- WebSocket entrypoint (Fastify v5 + `@fastify/websocket` v11), one `Session` per
+  connection. zod-validated wire protocol shared via `@bna/shared`.
+- `docker-compose` (server + redis placeholder + optional ollama profile).
+- Typechecks clean; boots; `/health` responds.
+
+## Next — make it a usable product surface
+
+1. **Verify the live pipeline.** Run with a real key (or local Ollama) and confirm
+   PASS/BLOCK/FLAG paths via `examples/client.html`. Add a deliberately unsafe prompt
+   to exercise the red-team.
+2. **Templates.** Externalize node config (prompts, models, which nodes) into a
+   session template (JSON/YAML) so an app = a template. Today the pipeline is
+   hard-wired in `session.ts`.
+3. **Auth.** Standard web auth on the WS upgrade (token → session). This is now a
+   normal problem (see DECISIONS §2), not a per-node-credential system.
+4. **Streaming.** Stream primary tokens; decide the review policy for streamed
+   output (buffer-then-review vs review-on-complete). Affects UX latency.
+5. **Persistence + scale-out.** Move conversation history + session registry to
+   Redis; run a worker pool with sticky routing. (`ioredis` not yet added.)
+6. **Dashboard.** A client that subscribes to the `flags` audit stream — real-time
+   monitoring, flag history, per-deployment sensitivity.
+
+## Later — the applications (each is a template + prompts)
+
+- **Parent Safety Chat** — kids ↔ assistant; sequence-aware red-team (grooming/topic
+  drift across messages, not just per-message); `FLAG` notifies a parent, `ESCALATE`
+  pauses. Needs cross-message memory in the evaluator.
+- **Code Writing Agent** — primary writes code; red-team checks for vulns/secrets;
+  add executor (sandboxed!) + S3 writer + deployer nodes. The executor is the one
+  place that genuinely needs hard process/sandbox isolation.
+- **Brand Persona Auditor** — red-team enforces brand voice/tone.
+- **AI Intercom (ESP32)** — only if it becomes real. Audio over a bridge; this is the
+  case that would justify turning on the MQTT escape hatch (DECISIONS §3).
+
+## Known gaps / cleanups
+
+- No tests yet.
+- No build step — dev and Docker both run via `tsx`. Add `tsc` build for prod if
+  startup time or image size matters.
+- Red-team has no memory across turns yet (needed for sequence analysis).
+- Redis service in compose is a placeholder, not wired.
+- ML-based safety (Llama Guard / embeddings) would arrive as a separate Python
+  service (DECISIONS §4), not in this backend.
