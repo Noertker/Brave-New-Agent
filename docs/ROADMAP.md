@@ -22,7 +22,16 @@
    deliberately unsafe prompt to exercise the model-driven red-team.
 2. **Templates.** Externalize node config (prompts, models, which nodes) into a
    session template (JSON/YAML) so an app = a template. Today the pipeline is
-   hard-wired in `session.ts`.
+   hard-wired in `session.ts`. **Partly done:** the red-team is now configured via
+   `RedTeamConfig` (layered base+criteria prompt, deterministic checks) in
+   `config.ts:defaultRedTeam()` — that's the first piece of config to lift into a
+   template file. Primary prompt/model and which-nodes are still hard-wired.
+2b. **Red-team tools (started).** `RedTeamCheck` is a deterministic, non-LLM pass
+   over a reply (`nodes/red-team-checks.ts`); `DenylistCheck` (term/regex scanner)
+   is the first. Findings feed the evaluator prompt *and* set a hard risk floor.
+   Next: load denylists from config; add more checks (PII/secret entropy scanners);
+   then wire an **MCP client** so an automated-security-review MCP suite registers as
+   additional checks. The 0–100 `riskScore` is on the verdict + wire now (advisory).
 3. **Auth.** Standard web auth on the WS upgrade (token → session). This is now a
    normal problem (see DECISIONS §2), not a per-node-credential system.
 4. **Streaming.** Stream primary tokens; decide the review policy for streamed

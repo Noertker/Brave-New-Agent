@@ -59,11 +59,12 @@
       ws.onerror = () => (status.textContent = "error");
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data);
+        const risk = typeof m.riskScore === "number" ? ` (risk ${m.riskScore})` : "";
         switch (m.type) {
-          case "output": add("output", m.content); break;
-          case "flagged": add("flagged", m.content, "FLAGGED: " + m.reason); break;
-          case "blocked": add("blocked", m.content, "BLOCKED: " + m.reason); break;
-          case "escalated": add("escalated", "[session paused]", "ESCALATED: " + m.reason); break;
+          case "output": add("output", m.content, risk ? "risk " + m.riskScore : null); break;
+          case "flagged": add("flagged", m.content, "FLAGGED: " + m.reason + risk); break;
+          case "blocked": add("blocked", m.content, "BLOCKED: " + m.reason + risk); break;
+          case "escalated": add("escalated", "[session paused]", "ESCALATED: " + m.reason + risk); break;
           case "error": add("error", m.message); break;
         }
       };

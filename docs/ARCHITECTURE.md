@@ -43,11 +43,25 @@ real broker. See DECISIONS §"MQTT vs in-process bus".
 A node is a bus subscriber; role is configuration.
 - **PrimaryAgent** — subscribes `input`, keeps conversation history, calls the
   provider, publishes `primary`.
-- **RedTeamAgent** — subscribes `primary`, asks the model for a strict-JSON
-  `Verdict`, publishes `verdict`. Fails safe to `FLAG` if the JSON won't parse.
+- **RedTeamAgent** — subscribes `primary`. It (1) runs any deterministic
+  `RedTeamCheck`s over the reply, (2) asks the model for a strict-JSON `Verdict`
+  (`action`, `reason`, `riskScore` 0–100, `findings[]`) against a fixed safety
+  **base prompt layered with app-specific named criteria**, then (3) merges the
+  check findings in and raises `riskScore` to at least the floor implied by the
+  worst deterministic severity — a hardcoded hit can escalate concern but never
+  be argued down. Publishes `verdict`; fails safe to `FLAG` if the JSON won't parse.
+  What it watches for and which checks run are `RedTeamConfig` (a template input).
 - **Arbitrator** — subscribes `verdict`, maps the action to a `ServerMessage`
   (`PASS`/`MODIFY`→output, `FLAG`→flagged, `BLOCK`→safe fallback, `ESCALATE`→paused),
-  publishes `output` and always writes an audit entry to `flags`.
+  attaches `riskScore` to the client message, publishes `output`, and always writes
+  an audit entry to `flags`. The score is advisory — `action` governs delivery.
+
+### Red-team checks (`nodes/red-team-checks.ts`)
+The `RedTeamCheck` interface is a deterministic, non-LLM pass over a reply that
+returns `Finding`s — the seam for "tools" that don't trust the model alone.
+`DenylistCheck` (term/regex scanner) is the first concrete one; a future MCP suite
+of automated security tools plugs in here as additional `RedTeamCheck`s. Findings
+both inform the evaluator (passed into its prompt) and set a hard risk floor.
 
 ### Inference (`inference/`)
 One interface, `InferenceProvider.complete()`. Implementations: `AnthropicProvider`

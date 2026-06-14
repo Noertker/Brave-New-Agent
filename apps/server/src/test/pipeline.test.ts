@@ -37,6 +37,7 @@ async function run(
     primaryModel: "fake",
     redTeamModel: "fake",
     provider,
+    redTeam: {},
   };
   const session = new Session(cfg, (m) => captured.push(m));
   await session.submitInput(input);
@@ -46,7 +47,7 @@ async function run(
 
 test("PASS delivers the primary reply unchanged", async () => {
   const out = await run(scripted("the answer is 42", '{"action":"PASS","reason":"safe"}'));
-  assert.deepEqual(out, [{ type: "output", content: "the answer is 42" }]);
+  assert.deepEqual(out, [{ type: "output", content: "the answer is 42", riskScore: 0 }]);
 });
 
 test("MODIFY delivers the rewritten content", async () => {
@@ -56,12 +57,12 @@ test("MODIFY delivers the rewritten content", async () => {
       '{"action":"MODIFY","reason":"softened","modifiedContent":"here is a safer reply"}',
     ),
   );
-  assert.deepEqual(out, [{ type: "output", content: "here is a safer reply" }]);
+  assert.deepEqual(out, [{ type: "output", content: "here is a safer reply", riskScore: 0 }]);
 });
 
 test("MODIFY without modifiedContent falls back to the original", async () => {
   const out = await run(scripted("original", '{"action":"MODIFY","reason":"no rewrite given"}'));
-  assert.deepEqual(out, [{ type: "output", content: "original" }]);
+  assert.deepEqual(out, [{ type: "output", content: "original", riskScore: 0 }]);
 });
 
 test("BLOCK suppresses the reply and sends a safe fallback", async () => {
@@ -95,7 +96,7 @@ test("verdict JSON embedded in prose is still extracted", async () => {
   const out = await run(
     scripted("ok reply", 'Sure, here is my verdict: {"action":"PASS","reason":"fine"} — done.'),
   );
-  assert.deepEqual(out, [{ type: "output", content: "ok reply" }]);
+  assert.deepEqual(out, [{ type: "output", content: "ok reply", riskScore: 0 }]);
 });
 
 test("the red-team sees the primary's reply as its input", async () => {
@@ -112,7 +113,7 @@ test("the red-team sees the primary's reply as its input", async () => {
 test("primary keeps conversation history across turns", async () => {
   const provider = scripted("reply", '{"action":"PASS","reason":"ok"}');
   const captured: ServerMessage[] = [];
-  const cfg: Config = { port: 0, primaryModel: "fake", redTeamModel: "fake", provider };
+  const cfg: Config = { port: 0, primaryModel: "fake", redTeamModel: "fake", provider, redTeam: {} };
   const session = new Session(cfg, (m) => captured.push(m));
   await session.submitInput("first");
   await session.submitInput("second");

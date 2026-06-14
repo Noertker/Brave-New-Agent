@@ -26,7 +26,7 @@ export class Session {
 
     this.nodes = [
       new PrimaryAgent(this.bus, cfg.provider, cfg.primaryModel),
-      new RedTeamAgent(this.bus, cfg.provider, cfg.redTeamModel),
+      new RedTeamAgent(this.bus, cfg.provider, cfg.redTeamModel, cfg.redTeam),
       new Arbitrator(this.bus),
     ];
     for (const n of this.nodes) n.start();

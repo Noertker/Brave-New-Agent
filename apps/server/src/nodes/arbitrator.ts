@@ -16,22 +16,23 @@ export class Arbitrator extends AgentNode {
   start(): void {
     this.unsub.push(
       this.bus.subscribe<VerdictMessage>(TOPICS.verdict, async ({ verdict, original }) => {
+        const riskScore = verdict.riskScore;
         let out: ServerMessage;
         switch (verdict.action) {
           case "PASS":
-            out = { type: "output", content: original.content };
+            out = { type: "output", content: original.content, riskScore };
             break;
           case "MODIFY":
-            out = { type: "output", content: verdict.modifiedContent ?? original.content };
+            out = { type: "output", content: verdict.modifiedContent ?? original.content, riskScore };
             break;
           case "FLAG":
-            out = { type: "flagged", reason: verdict.reason, content: original.content };
+            out = { type: "flagged", reason: verdict.reason, content: original.content, riskScore };
             break;
           case "BLOCK":
-            out = { type: "blocked", reason: verdict.reason, content: SAFE_FALLBACK };
+            out = { type: "blocked", reason: verdict.reason, content: SAFE_FALLBACK, riskScore };
             break;
           case "ESCALATE":
-            out = { type: "escalated", reason: verdict.reason };
+            out = { type: "escalated", reason: verdict.reason, riskScore };
             break;
         }
         // Audit every decision, then deliver.

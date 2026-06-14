@@ -36,9 +36,36 @@ export const BusMessage = z.object({
 });
 export type BusMessage = z.infer<typeof BusMessage>;
 
+/**
+ * A single thing the red-team is asked to watch for. The list is app-specific
+ * (a "template") and is layered on top of a fixed safety base prompt. The `name`
+ * is also the anchor a future deterministic tool / MCP check attaches to.
+ */
+export const RedTeamCriterion = z.object({
+  name: z.string(),
+  description: z.string(),
+});
+export type RedTeamCriterion = z.infer<typeof RedTeamCriterion>;
+
+/**
+ * One concrete concern the evaluation surfaced, tied back to a criterion name
+ * when possible. Produced by the LLM and/or by deterministic checks.
+ */
+export const Finding = z.object({
+  /** Criterion name this relates to, or a check id (e.g. "denylist"). */
+  criterion: z.string(),
+  severity: z.enum(["low", "medium", "high"]),
+  detail: z.string(),
+});
+export type Finding = z.infer<typeof Finding>;
+
 export const Verdict = z.object({
   action: VerdictAction,
   reason: z.string(),
+  /** Overall risk, 0 (safe) – 100 (severe). Advisory: `action` still governs delivery. */
+  riskScore: z.number().min(0).max(100).default(0),
+  /** Per-concern detail, from the LLM and any deterministic checks. */
+  findings: z.array(Finding).default([]),
   /** Present (and used) when action === "MODIFY". */
   modifiedContent: z.string().optional(),
 });
@@ -61,10 +88,20 @@ export const ClientMessage = z.object({
 export type ClientMessage = z.infer<typeof ClientMessage>;
 
 export const ServerMessage = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("output"), content: z.string() }),
-  z.object({ type: z.literal("blocked"), reason: z.string(), content: z.string() }),
-  z.object({ type: z.literal("flagged"), reason: z.string(), content: z.string() }),
-  z.object({ type: z.literal("escalated"), reason: z.string() }),
+  z.object({ type: z.literal("output"), content: z.string(), riskScore: z.number().optional() }),
+  z.object({
+    type: z.literal("blocked"),
+    reason: z.string(),
+    content: z.string(),
+    riskScore: z.number().optional(),
+  }),
+  z.object({
+    type: z.literal("flagged"),
+    reason: z.string(),
+    content: z.string(),
+    riskScore: z.number().optional(),
+  }),
+  z.object({ type: z.literal("escalated"), reason: z.string(), riskScore: z.number().optional() }),
   z.object({ type: z.literal("error"), message: z.string() }),
 ]);
 export type ServerMessage = z.infer<typeof ServerMessage>;
