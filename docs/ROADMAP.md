@@ -14,9 +14,12 @@
 
 ## Next — make it a usable product surface
 
-1. **Verify the live pipeline.** Run with a real key (or local Ollama) and confirm
-   PASS/BLOCK/FLAG paths via `examples/client.html`. Add a deliberately unsafe prompt
-   to exercise the red-team.
+1. **Verify the live pipeline.** Deterministic coverage is **done**: `pnpm test`
+   drives the real `Session` pipeline with a scripted fake provider and asserts every
+   verdict path (PASS/MODIFY/BLOCK/FLAG/ESCALATE + the unparseable fail-safe), plus
+   bus fan-out/error-isolation and primary history. Still TODO: a *live* smoke run
+   with a real key (or local Ollama) via `examples/client.html`, including a
+   deliberately unsafe prompt to exercise the model-driven red-team.
 2. **Templates.** Externalize node config (prompts, models, which nodes) into a
    session template (JSON/YAML) so an app = a template. Today the pipeline is
    hard-wired in `session.ts`.
@@ -43,7 +46,8 @@
 
 ## Known gaps / cleanups
 
-- No tests yet.
+- ~~No tests yet.~~ Node's built-in runner (`node:test` via `tsx`) now covers the
+  pipeline and bus; `pnpm test`. No live-API integration test yet (needs a key).
 - No build step — dev and Docker both run via `tsx`. Add `tsc` build for prod if
   startup time or image size matters.
 - Red-team has no memory across turns yet (needed for sequence analysis).

@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter @bna/server dev",
     "start": "pnpm --filter @bna/server start",
+    "test": "pnpm --filter @bna/server test",
     "typecheck": "pnpm -r typecheck"
   },
   "engines": {
