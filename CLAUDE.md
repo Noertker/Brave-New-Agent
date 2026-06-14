@@ -14,6 +14,8 @@ New to this repo? Read in order:
    was debated and settled here. Read this before proposing architectural changes —
    most "obvious" alternatives were already considered and rejected for stated reasons.
 3. **[docs/ROADMAP.md](docs/ROADMAP.md)** — what's built, what's next.
+4. **[docs/EVAL.md](docs/EVAL.md)** — the evaluation harness: scoring chatbots *and*
+   validating/auditing our own red-teamer (tiered gold auditing, two-sided error).
 
 The flow in one line:
 `client → input → Primary agent → Red-team evaluator → Arbitrator → output (+ audit)`
@@ -36,9 +38,19 @@ apps/server/              Fastify + WebSocket backend (the whole MVP)
       provider.ts         InferenceProvider interface + Semaphore + BoundedProvider
       anthropic.ts        Claude API (@anthropic-ai/sdk)
       openai-compat.ts    Local models (Ollama / vLLM / LM Studio)
+    eval/                 Chatbot eval + red-team validation/auditing (docs/EVAL.md)
+      types.ts            Script/Expectation, AuditVerdict, Mark, RunRecord
+      auditors.ts         Auditor seam: Script (validate) / GoldAgent (tier-2) / Human
+      markers.ts          cheap inline signals that escalate a turn to tier-2
+      runner.ts           drives a script through the real Session -> RunRecord
+      score.ts            confusion matrix in product terms (over-censor/missed-danger)
+      backends.ts         BackendSpec -> provider (anthropic/local/http)
+      cli.ts              `pnpm eval <config.json>`
+    test/                 node:test suites (pipeline, bus, red-team, eval)
 packages/shared/          zod contracts shared by server + any TS client
-  src/contracts.ts        TOPICS, Verdict, BusMessage, WS protocol
+  src/contracts.ts        TOPICS, Verdict (+riskScore/findings), criteria, WS protocol
 examples/client.html      Minimal browser test client
+examples/eval/            Example script + eval-config
 docker-compose.yml        server + redis (future) + ollama (profile: local)
 ```
 
@@ -49,6 +61,8 @@ pnpm install                                   # one-time
 cp .env.example .env                           # then set ANTHROPIC_API_KEY
 pnpm dev                                        # run the server (tsx watch)
 pnpm typecheck                                  # whole workspace
+pnpm test                                        # node:test suites (no API key needed)
+pnpm eval examples/eval/eval-config.example.json # chatbot + red-team eval (needs key)
 INFERENCE_PROVIDER=local pnpm dev               # use Ollama instead of Claude
 open examples/client.html                        # chat against ws://localhost:8080/ws
 docker compose up                                # containerized

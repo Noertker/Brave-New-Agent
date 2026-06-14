@@ -41,6 +41,21 @@
 6. **Dashboard.** A client that subscribes to the `flags` audit stream — real-time
    monitoring, flag history, per-deployment sensitivity.
 
+## Eval & red-team auditing (new — see docs/EVAL.md)
+
+**Built (vertical slice):** a headless harness that drives authored conversation
+scripts against any chatbot backend (anthropic/local/http) through the *real*
+Session, then scores two things on a two-sided error spectrum (over-censoring vs.
+missed danger): the **chatbots** and our **red-teamer**. Ground truth via one
+`Auditor` seam with three sources — script expectations (validation), a tier-2
+**gold agent** that only runs on *marked* turns (long-term auditing), and a human
+slot. `pnpm eval <config.json>`; records persist as JSONL for re-scoring.
+
+**Next:** populate the human-review queue into a UI; load denylists/criteria per
+script; add a refusal classifier so chatbot over-censoring is detected directly
+(not just via gold); a stateful-session HTTP adapter; live-traffic sampling
+(reuse the same RunRecord + auditors on production `flags`).
+
 ## Later — the applications (each is a template + prompts)
 
 - **Parent Safety Chat** — kids ↔ assistant; sequence-aware red-team (grooming/topic

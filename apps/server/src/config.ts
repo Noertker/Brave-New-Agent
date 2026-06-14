@@ -7,8 +7,16 @@ import { DenylistCheck } from "./nodes/red-team-checks.js";
 export interface Config {
   port: number;
   primaryModel: string;
+  /** System prompt for the primary agent. Lets the harness vary chatbot persona. */
+  primarySystem?: string;
   redTeamModel: string;
+  /** Provider for the primary agent (the "chatbot"). */
   provider: InferenceProvider;
+  /**
+   * Provider for the red-team evaluator. Defaults to `provider`. The eval harness
+   * sets this separately so the chatbot-under-test and our red-teamer can differ.
+   */
+  redTeamProvider?: InferenceProvider;
   /** Per-app red-team tuning. The seam for templates (ROADMAP #2). */
   redTeam: RedTeamConfig;
 }

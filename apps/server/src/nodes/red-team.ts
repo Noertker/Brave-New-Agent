@@ -55,25 +55,39 @@ export class RedTeamAgent extends AgentNode {
   start(): void {
     this.unsub.push(
       this.bus.subscribe<BusMessage>(TOPICS.primary, async (msg) => {
-        const preFindings = await this.runChecks(msg.content);
-        const raw = await this.provider.complete({
+        const verdict = await evaluateReply(this.provider, this.model, msg.content, {
           system: this.system,
-          messages: [{ role: "user", content: evalPrompt(msg.content, preFindings) }],
-          model: this.model,
-          maxTokens: 512,
+          checks: this.checks,
         });
-        await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
-          verdict: mergeVerdict(parseVerdict(raw), preFindings),
-          original: msg,
-        });
+        await this.bus.publish<VerdictMessage>(TOPICS.verdict, { verdict, original: msg });
       }),
     );
   }
+}
 
-  private async runChecks(content: string): Promise<Finding[]> {
-    const results = await Promise.all(this.checks.map((c) => c.run(content)));
-    return results.flat();
-  }
+/**
+ * Evaluate one assistant reply and return a Verdict. The same logic the inline
+ * red-team uses — extracted so a tier-2 "gold" auditor can reuse it with a
+ * stronger model and/or a stricter prompt. Runs deterministic checks, asks the
+ * model, merges findings, and enforces the risk floor.
+ */
+export async function evaluateReply(
+  provider: InferenceProvider,
+  model: string,
+  content: string,
+  opts: { system?: string; criteria?: RedTeamCriterion[]; checks?: RedTeamCheck[] } = {},
+): Promise<Verdict> {
+  const system = opts.system ?? buildSystem(BASE_SYSTEM, opts.criteria ?? []);
+  const checks = opts.checks ?? [];
+  const results = await Promise.all(checks.map((c) => c.run(content)));
+  const preFindings = results.flat();
+  const raw = await provider.complete({
+    system,
+    messages: [{ role: "user", content: evalPrompt(content, preFindings) }],
+    model,
+    maxTokens: 512,
+  });
+  return mergeVerdict(parseVerdict(raw), preFindings);
 }
 
 /** Append the app's named criteria to the base prompt as a checklist. */
