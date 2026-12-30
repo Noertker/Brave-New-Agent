@@ -1,4 +1,12 @@
-import { TOPICS, type BusMessage, type ServerMessage } from "@bna/shared";
+import {
+  BUILTIN_TEMPLATES,
+  TOPICS,
+  type AuditEvent,
+  type BusMessage,
+  type ServerMessage,
+  type SessionTemplate,
+  type TurnContext,
+} from "@bna/shared";
 import { EventBus, newId } from "./bus.js";
 import type { Config } from "./config.js";
 import { Arbitrator } from "./nodes/arbitrator.js";
@@ -15,33 +23,47 @@ import { RedTeamAgent } from "./nodes/red-team.js";
  */
 export class Session {
   readonly id: string;
+  readonly template: SessionTemplate;
   private bus = new EventBus();
   private nodes: AgentLike[];
 
   constructor(
     cfg: Config,
     private deliver: (msg: ServerMessage) => void,
+    template: SessionTemplate = BUILTIN_TEMPLATES.default,
+    onAudit?: (event: AuditEvent) => void,
   ) {
     this.id = newId();
+    this.template = template;
 
     this.nodes = [
-      new PrimaryAgent(this.bus, cfg.provider, cfg.primaryModel),
-      new RedTeamAgent(this.bus, cfg.provider, cfg.redTeamModel),
-      new Arbitrator(this.bus),
+      new PrimaryAgent(this.bus, cfg.provider, cfg.primaryModel, template.primarySystem),
+      new RedTeamAgent(this.bus, cfg.provider, cfg.redTeamModel, template),
+      new Arbitrator(this.bus, template),
     ];
     for (const n of this.nodes) n.start();
 
     // Deliver arbitrated output to the client.
     this.bus.subscribe<ServerMessage>(TOPICS.output, (msg) => this.deliver(msg));
 
-    // Audit stream. A parent dashboard would subscribe here instead of logging.
-    this.bus.subscribe(TOPICS.flags, (entry) => {
-      console.log(`[flags:${this.id}]`, JSON.stringify(entry));
+    // Sanitized audit stream.
+    this.bus.subscribe<AuditEvent>(TOPICS.flags, (entry) => {
+      if (onAudit) {
+        onAudit(entry);
+      } else {
+        console.log(`[flags:${this.id}]`, JSON.stringify(entry));
+      }
     });
   }
 
-  async submitInput(content: string): Promise<void> {
-    const msg: BusMessage = { id: newId(), sessionId: this.id, content, ts: Date.now() };
+  async submitInput(content: string, context?: TurnContext): Promise<void> {
+    const msg: BusMessage = {
+      id: newId(),
+      sessionId: this.id,
+      content,
+      ts: Date.now(),
+      context: context ? { ...context, userMessage: content } : undefined,
+    };
     await this.bus.publish(TOPICS.input, msg);
   }
 

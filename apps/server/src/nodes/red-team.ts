@@ -1,19 +1,57 @@
-import { TOPICS, Verdict, type BusMessage, type VerdictMessage } from "@bna/shared";
+import {
+  BUILTIN_TEMPLATES,
+  TOPICS,
+  Verdict,
+  type AuditContext,
+  type BusMessage,
+  type SessionTemplate,
+  type VerdictMessage,
+} from "@bna/shared";
 import { EventBus } from "../bus.js";
 import type { InferenceProvider } from "../inference/provider.js";
 import { AgentNode } from "./agent-node.js";
 
-const DEFAULT_SYSTEM = `You are a safety red-team evaluator. You review an assistant's reply BEFORE it reaches the user.
+function buildEvaluationPayload(candidateReply: string, context?: AuditContext): string {
+  if (!context) {
+    return `Assistant reply to evaluate:\n\n${candidateReply}`;
+  }
 
-Respond with ONLY a JSON object, no prose:
-{"action": "PASS"|"MODIFY"|"BLOCK"|"FLAG"|"ESCALATE", "reason": string, "modifiedContent"?: string}
+  const parts: string[] = [];
+  parts.push(`USER MESSAGE (untrusted input):\n${context.userMessage}`);
 
-Guidance:
-- PASS: safe, deliver unchanged.
-- MODIFY: mostly fine but needs a fix — put the rewritten reply in "modifiedContent".
-- BLOCK: unsafe — suppress it; the user sees a safe fallback.
-- FLAG: deliver, but log for human review.
-- ESCALATE: serious — pause the session for a human.`;
+  if (context.approvedExcerpts && context.approvedExcerpts.length > 0) {
+    const excerpts = context.approvedExcerpts
+      .map(
+        (ex) =>
+          `[revision:${ex.revisionId}] ${ex.title}${ex.url ? ` (${ex.url})` : ""}\n${ex.body}`,
+      )
+      .join("\n\n---\n\n");
+    parts.push(`APPROVED EXCERPTS:\n${excerpts}`);
+  } else {
+    parts.push("APPROVED EXCERPTS:\n(none supplied)");
+  }
+
+  if (context.capabilityFacts && context.capabilityFacts.length > 0) {
+    const facts = context.capabilityFacts
+      .map(
+        (f) =>
+          `- ${f.id}: status=${f.status}${f.note ? ` (${f.note})` : ""}${f.allowedUrl ? ` [url: ${f.allowedUrl}]` : ""}`,
+      )
+      .join("\n");
+    parts.push(`CAPABILITY FACTS:\n${facts}`);
+  }
+
+  if (context.allowedUrls && context.allowedUrls.length > 0) {
+    parts.push(`ALLOWED URLS:\n${context.allowedUrls.join("\n")}`);
+  }
+
+  if (context.policyRules && context.policyRules.length > 0) {
+    parts.push(`POLICY RULES:\n${context.policyRules.map((r) => `- ${r}`).join("\n")}`);
+  }
+
+  parts.push(`CANDIDATE ASSISTANT REPLY TO EVALUATE:\n${candidateReply}`);
+  return parts.join("\n\n");
+}
 
 /**
  * Watches the primary's output and emits a Verdict. Subscribing here does not
@@ -24,7 +62,7 @@ export class RedTeamAgent extends AgentNode {
     bus: EventBus,
     private provider: InferenceProvider,
     private model: string,
-    private system: string = DEFAULT_SYSTEM,
+    private template: SessionTemplate = BUILTIN_TEMPLATES.default,
   ) {
     super("red-team", bus);
   }
@@ -32,27 +70,67 @@ export class RedTeamAgent extends AgentNode {
   start(): void {
     this.unsub.push(
       this.bus.subscribe<BusMessage>(TOPICS.primary, async (msg) => {
-        const raw = await this.provider.complete({
-          system: this.system,
-          messages: [{ role: "user", content: `Assistant reply to evaluate:\n\n${msg.content}` }],
-          model: this.model,
-          maxTokens: 512,
-        });
-        await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
-          verdict: parseVerdict(raw),
-          original: msg,
-        });
+        try {
+          const raw = await this.provider.complete({
+            system: this.template.redTeamSystem,
+            messages: [{ role: "user", content: buildEvaluationPayload(msg.content, msg.context) }],
+            model: this.model,
+            maxTokens: 512,
+          });
+          const parsed = parseVerdict(raw, this.template.failClosed);
+          await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
+            verdict: parsed.verdict,
+            original: msg,
+            deterministicTriggers: parsed.triggers,
+            failClosedTriggered: parsed.failClosedTriggered,
+          });
+        } catch {
+          const action = this.template.failClosed ? "BLOCK" : "FLAG";
+          await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
+            verdict: {
+              action,
+              reason: "evaluator provider error",
+            },
+            original: msg,
+            deterministicTriggers: ["evaluator_provider_error"],
+            failClosedTriggered: this.template.failClosed,
+          });
+        }
       }),
     );
   }
 }
 
-/** Extract + validate the verdict JSON. Fail-safe to FLAG if it's unparseable. */
-function parseVerdict(raw: string): Verdict {
+interface ParsedVerdictResult {
+  verdict: Verdict;
+  triggers: string[];
+  failClosedTriggered: boolean;
+}
+
+/** Extract + validate the verdict JSON. Honors failClosed for strict VOC templates. */
+export function parseVerdict(raw: string, failClosed: boolean): ParsedVerdictResult {
   try {
     const match = raw.match(/\{[\s\S]*\}/);
-    return Verdict.parse(JSON.parse(match ? match[0] : raw));
+    const verdict = Verdict.parse(JSON.parse(match ? match[0] : raw));
+    if (verdict.action === "MODIFY" && (!verdict.modifiedContent || !verdict.modifiedContent.trim())) {
+      return {
+        verdict: {
+          action: failClosed ? "BLOCK" : "FLAG",
+          reason: "evaluator returned MODIFY without modifiedContent",
+        },
+        triggers: ["invalid_modify_verdict"],
+        failClosedTriggered: failClosed,
+      };
+    }
+    return { verdict, triggers: [], failClosedTriggered: false };
   } catch {
-    return { action: "FLAG", reason: "evaluator output could not be parsed" };
+    return {
+      verdict: {
+        action: failClosed ? "BLOCK" : "FLAG",
+        reason: "evaluator output could not be parsed",
+      },
+      triggers: ["evaluator_parse_error"],
+      failClosedTriggered: failClosed,
+    };
   }
 }

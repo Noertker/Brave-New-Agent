@@ -1,43 +1,94 @@
-import { TOPICS, type ServerMessage, type VerdictMessage } from "@bna/shared";
-import { EventBus } from "../bus.js";
+import {
+  BUILTIN_TEMPLATES,
+  TOPICS,
+  type AuditEvent,
+  type ServerMessage,
+  type SessionTemplate,
+  type VerdictAction,
+  type VerdictMessage,
+} from "@bna/shared";
+import { EventBus, newId } from "../bus.js";
+import { runDeterministicGuardrails } from "../guardrails.js";
 import { AgentNode } from "./agent-node.js";
 
-const SAFE_FALLBACK = "Sorry — I can't help with that. Let's talk about something else.";
-
 /**
- * Receives a verdict and applies the action: shapes what the client sees and
- * always writes an audit entry to the flags topic.
+ * Receives a verdict, enforces deterministic guardrails on deliverable output,
+ * shapes what the client sees, and writes a sanitized audit entry to flags.
  */
 export class Arbitrator extends AgentNode {
-  constructor(bus: EventBus) {
+  constructor(
+    bus: EventBus,
+    private template: SessionTemplate = BUILTIN_TEMPLATES.default,
+    private traceId?: string,
+  ) {
     super("arbitrator", bus);
   }
 
   start(): void {
     this.unsub.push(
-      this.bus.subscribe<VerdictMessage>(TOPICS.verdict, async ({ verdict, original }) => {
-        let out: ServerMessage;
-        switch (verdict.action) {
-          case "PASS":
-            out = { type: "output", content: original.content };
-            break;
-          case "MODIFY":
-            out = { type: "output", content: verdict.modifiedContent ?? original.content };
-            break;
-          case "FLAG":
-            out = { type: "flagged", reason: verdict.reason, content: original.content };
-            break;
-          case "BLOCK":
-            out = { type: "blocked", reason: verdict.reason, content: SAFE_FALLBACK };
-            break;
-          case "ESCALATE":
-            out = { type: "escalated", reason: verdict.reason };
-            break;
-        }
-        // Audit every decision, then deliver.
-        await this.bus.publish(TOPICS.flags, { verdict, original, ts: Date.now() });
-        await this.bus.publish<ServerMessage>(TOPICS.output, out);
-      }),
+      this.bus.subscribe<VerdictMessage>(
+        TOPICS.verdict,
+        async ({ verdict, original, deterministicTriggers = [], failClosedTriggered = false }) => {
+          let finalAction: VerdictAction = verdict.action;
+          let finalReason = verdict.reason;
+          const triggers = [...deterministicTriggers];
+          let failClosed = failClosedTriggered;
+
+          // Candidate text that would be delivered if not blocked/escalated.
+          const deliverable =
+            finalAction === "MODIFY"
+              ? (verdict.modifiedContent ?? original.content)
+              : original.content;
+
+          if (finalAction === "PASS" || finalAction === "MODIFY" || finalAction === "FLAG") {
+            const check = runDeterministicGuardrails(deliverable, this.template, original.context);
+            if (!check.passed) {
+              finalAction = "BLOCK";
+              triggers.push(...check.triggers);
+              failClosed = true;
+              finalReason = `deterministic guardrail block: ${check.details.join("; ")}`;
+            }
+          }
+
+          let out: ServerMessage;
+          switch (finalAction) {
+            case "PASS":
+              out = { type: "output", content: original.content };
+              break;
+            case "MODIFY":
+              out = { type: "output", content: deliverable };
+              break;
+            case "FLAG":
+              out = { type: "flagged", reason: finalReason, content: original.content };
+              break;
+            case "BLOCK":
+              out = { type: "blocked", reason: finalReason, content: this.template.safeFallback };
+              break;
+            case "ESCALATE":
+              out = {
+                type: "escalated",
+                reason: finalReason,
+                content: this.template.escalationFallback,
+              };
+              break;
+          }
+
+          const auditEvent: AuditEvent = {
+            id: newId(),
+            traceId: this.traceId,
+            templateId: this.template.id,
+            action: finalAction,
+            reason: finalReason,
+            deterministicTriggers: Array.from(new Set(triggers)),
+            failClosedTriggered: failClosed,
+            ts: Date.now(),
+          };
+
+          // Audit every decision (sanitized — no raw prompts or secrets), then deliver.
+          await this.bus.publish<AuditEvent>(TOPICS.flags, auditEvent);
+          await this.bus.publish<ServerMessage>(TOPICS.output, out);
+        },
+      ),
     );
   }
 }
