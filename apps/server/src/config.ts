@@ -1,5 +1,6 @@
 import { parseApiKeysEnv, type AuthConfig } from "./auth.js";
 import { AnthropicProvider } from "./inference/anthropic.js";
+import { BedrockProvider } from "./inference/bedrock.js";
 import { OpenAICompatProvider } from "./inference/openai-compat.js";
 import { BoundedProvider, Semaphore, type InferenceProvider } from "./inference/provider.js";
 
@@ -24,6 +25,12 @@ export function loadConfig(): Config {
     primaryModel = process.env.PRIMARY_MODEL || "llama3.1";
     redTeamModel = process.env.RED_TEAM_MODEL || "llama3.1";
     base = new OpenAICompatProvider(baseUrl, primaryModel);
+  } else if (kind === "bedrock") {
+    const region = process.env.AWS_REGION || process.env.BEDROCK_REGION || "us-east-1";
+    // Cross-region US inference profiles by default; override via PRIMARY_MODEL / RED_TEAM_MODEL.
+    primaryModel = process.env.PRIMARY_MODEL || "us.anthropic.claude-sonnet-4-6";
+    redTeamModel = process.env.RED_TEAM_MODEL || "us.anthropic.claude-haiku-4-5-20251001-v1:0";
+    base = new BedrockProvider(region, primaryModel);
   } else {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) throw new Error("ANTHROPIC_API_KEY is required when INFERENCE_PROVIDER=anthropic");

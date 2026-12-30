@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { AuditResponse, BUILTIN_TEMPLATES } from "@bna/shared";
 import { buildServer } from "./app.js";
 import type { Config } from "./config.js";
+import { BedrockProvider } from "./inference/bedrock.js";
 import type { CompletionRequest, InferenceProvider } from "./inference/provider.js";
 
 class MockProvider implements InferenceProvider {
@@ -515,6 +516,78 @@ describe("Scoped Bearer API-key authentication and per-client rate limiting", ()
       assert.equal(r3.statusCode, 429);
       assert.equal(r3.json().error, "rate_limited");
       assert.ok(Number(r3.headers["retry-after"]) >= 1);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("BedrockProvider (AWS Bedrock Converse API)", () => {
+  it("formats ConverseCommand input and concatenates text blocks", async () => {
+    const sent: Array<{ input: unknown }> = [];
+    const provider = new BedrockProvider(
+      "us-east-1",
+      "us.anthropic.claude-sonnet-4-6",
+      async (cmd) => {
+        sent.push({ input: cmd.input });
+        return {
+          $metadata: {},
+          stopReason: "end_turn",
+          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          metrics: { latencyMs: 42 },
+          output: {
+            message: {
+              role: "assistant",
+              content: [{ text: "Hello " }, { text: "from Bedrock!" }],
+            },
+          },
+        };
+      },
+    );
+
+    const out = await provider.complete({
+      system: "Be concise.",
+      messages: [{ role: "user", content: "Hi" }],
+      model: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      maxTokens: 256,
+    });
+
+    assert.equal(provider.name, "bedrock");
+    assert.equal(out, "Hello from Bedrock!");
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0]?.input, {
+      modelId: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      system: [{ text: "Be concise." }],
+      messages: [{ role: "user", content: [{ text: "Hi" }] }],
+      inferenceConfig: { maxTokens: 256 },
+    });
+  });
+
+  it("uses default model and fails closed through /v1/audit when Bedrock throws", async () => {
+    const provider = new BedrockProvider(
+      "us-east-1",
+      "us.anthropic.claude-sonnet-4-6",
+      async () => {
+        throw new Error("AccessDeniedException");
+      },
+    );
+    const app = await buildServer(makeConfig(provider), { logger: false });
+    try {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/audit",
+        payload: {
+          templateId: "voc-saas",
+          candidateReply: "Unverified claim",
+          context: { userMessage: "Can I do X?" },
+        },
+      });
+      assert.equal(res.statusCode, 200);
+      const body = AuditResponse.parse(res.json());
+      assert.equal(body.action, "BLOCK");
+      assert.equal(body.delivered, false);
+      assert.equal(body.auditEvent.failClosedTriggered, true);
+      assert.ok(body.auditEvent.deterministicTriggers.includes("evaluator_provider_error"));
     } finally {
       await app.close();
     }
