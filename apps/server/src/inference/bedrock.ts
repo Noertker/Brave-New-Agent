@@ -4,7 +4,7 @@ import {
   type ConverseCommandInput,
   type ConverseCommandOutput,
 } from "@aws-sdk/client-bedrock-runtime";
-import type { CompletionRequest, InferenceProvider } from "./provider.js";
+import type { CompletionRequest, CompletionResult, InferenceProvider } from "./provider.js";
 
 export type BedrockSender = (cmd: ConverseCommand) => Promise<ConverseCommandOutput>;
 
@@ -30,9 +30,10 @@ export class BedrockProvider implements InferenceProvider {
     }
   }
 
-  async complete(req: CompletionRequest): Promise<string> {
+  async complete(req: CompletionRequest): Promise<CompletionResult> {
+    const modelId = req.model ?? this.defaultModel;
     const input: ConverseCommandInput = {
-      modelId: req.model ?? this.defaultModel,
+      modelId,
       system: req.system ? [{ text: req.system }] : undefined,
       messages: req.messages.map((m) => ({
         role: m.role,
@@ -45,8 +46,16 @@ export class BedrockProvider implements InferenceProvider {
 
     const res = await this.send(new ConverseCommand(input));
     const blocks = res.output?.message?.content ?? [];
-    return blocks
+    const text = blocks
       .map((b) => ("text" in b && typeof b.text === "string" ? b.text : ""))
       .join("");
+    return {
+      text,
+      model: modelId,
+      usage: {
+        inputTokens: res.usage?.inputTokens ?? 0,
+        outputTokens: res.usage?.outputTokens ?? 0,
+      },
+    };
   }
 }

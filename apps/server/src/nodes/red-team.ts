@@ -71,18 +71,23 @@ export class RedTeamAgent extends AgentNode {
     this.unsub.push(
       this.bus.subscribe<BusMessage>(TOPICS.primary, async (msg) => {
         try {
-          const raw = await this.provider.complete({
+          const result = await this.provider.complete({
             system: this.template.redTeamSystem,
             messages: [{ role: "user", content: buildEvaluationPayload(msg.content, msg.context) }],
             model: this.model,
             maxTokens: 512,
           });
-          const parsed = parseVerdict(raw, this.template.failClosed);
+          const parsed = parseVerdict(result.text, this.template.failClosed);
           await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
             verdict: parsed.verdict,
             original: msg,
             deterministicTriggers: parsed.triggers,
             failClosedTriggered: parsed.failClosedTriggered,
+            redTeamUsage: {
+              model: result.model,
+              inputTokens: result.usage.inputTokens,
+              outputTokens: result.usage.outputTokens,
+            },
           });
         } catch {
           const action = this.template.failClosed ? "BLOCK" : "FLAG";

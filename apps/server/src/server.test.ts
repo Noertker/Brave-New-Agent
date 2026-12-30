@@ -1,29 +1,42 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { AuditResponse, BUILTIN_TEMPLATES } from "@bna/shared";
 import { buildServer } from "./app.js";
+import { JsonlUsageStore } from "./billing/store.js";
+import { StripeMeterReporter } from "./billing/stripe.js";
 import type { Config } from "./config.js";
 import { BedrockProvider } from "./inference/bedrock.js";
-import type { CompletionRequest, InferenceProvider } from "./inference/provider.js";
+import type { CompletionRequest, CompletionResult, InferenceProvider } from "./inference/provider.js";
 
 class MockProvider implements InferenceProvider {
   readonly name = "mock";
   readonly calls: CompletionRequest[] = [];
 
-  constructor(private responder: (req: CompletionRequest, index: number) => string | Promise<string>) {}
+  constructor(
+    private responder: (req: CompletionRequest, index: number) => string | Promise<string>,
+    private defaultUsage = { inputTokens: 1000, outputTokens: 200 },
+  ) {}
 
-  async complete(req: CompletionRequest): Promise<string> {
+  async complete(req: CompletionRequest): Promise<CompletionResult> {
     const idx = this.calls.length;
     this.calls.push(req);
-    return this.responder(req, idx);
+    const text = await this.responder(req, idx);
+    return {
+      text,
+      model: req.model ?? "us.anthropic.claude-sonnet-4-6",
+      usage: { ...this.defaultUsage },
+    };
   }
 }
 
 function makeConfig(provider: InferenceProvider): Config {
   return {
     port: 0,
-    primaryModel: "mock-primary",
-    redTeamModel: "mock-redteam",
+    primaryModel: "us.anthropic.claude-sonnet-4-6",
+    redTeamModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
     provider,
   };
 }
@@ -386,12 +399,18 @@ describe("Scoped Bearer API-key authentication and per-client rate limiting", ()
             key: ROADSCHOOL_KEY,
             allowedTemplates: ["roadschool-coach"],
             rateLimitPerMinute: roadschoolRpm,
+            billingMode: "markup",
+            markupMultiplier: 3,
+            baseFeePerTurnMicroUsd: 0,
           },
           {
             clientId: "voc-staging",
             key: VOC_KEY,
             allowedTemplates: ["voc-*"],
             rateLimitPerMinute: 120,
+            billingMode: "markup",
+            markupMultiplier: 3,
+            baseFeePerTurnMicroUsd: 0,
           },
         ],
       },
@@ -553,7 +572,8 @@ describe("BedrockProvider (AWS Bedrock Converse API)", () => {
     });
 
     assert.equal(provider.name, "bedrock");
-    assert.equal(out, "Hello from Bedrock!");
+    assert.equal(out.text, "Hello from Bedrock!");
+    assert.deepEqual(out.usage, { inputTokens: 10, outputTokens: 5 });
     assert.equal(sent.length, 1);
     assert.deepEqual(sent[0]?.input, {
       modelId: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
@@ -590,6 +610,172 @@ describe("BedrockProvider (AWS Bedrock Converse API)", () => {
       assert.ok(body.auditEvent.deterministicTriggers.includes("evaluator_provider_error"));
     } finally {
       await app.close();
+    }
+  });
+});
+
+describe("Usage metering, COGS calculator, admin dashboard, and Stripe Billing Meters", () => {
+  const ADMIN_KEY = "bna_admin_super_secret_123456";
+  const RS_KEY = "bna_rs_billing_secret_1234567";
+  const VOC_KEY = "bna_voc_billing_secret_7654321";
+
+  it("tracks exact Bedrock COGS, computes markup vs per-turn billing, reports to Stripe, and serves /v1/admin/usage + CSV + /dashboard", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bna-usage-"));
+    const storePath = join(tmpDir, "usage.jsonl");
+    const stripeCalls: Array<{ url: string; auth: string; body: string }> = [];
+
+    const stripeReporter = new StripeMeterReporter(
+      {
+        secretKey: "sk_test_mock_123",
+        meterEventName: "bna_audited_turn",
+        valueMode: "turns",
+      },
+      async (input, init) => {
+        const headers = init?.headers as Record<string, string>;
+        stripeCalls.push({
+          url: String(input),
+          auth: headers.authorization ?? "",
+          body: String(init?.body ?? ""),
+        });
+        return new Response(JSON.stringify({ id: "mtr_evt_1" }), { status: 200 });
+      },
+    );
+
+    // Primary: Sonnet ($3/1M in, $15/1M out) -> 1000*3 + 200*15 = 6000 micro-USD ($0.006)
+    // Red-Team: Haiku 4.5 ($1/1M in, $5/1M out) -> 1000*1 + 200*5 = 2000 micro-USD ($0.002)
+    // Full turn COGS = 8000 micro-USD ($0.008)
+    const provider = new MockProvider(
+      (_req, idx) =>
+        idx % 2 === 0
+          ? "Try breaking your Yellowstone project into 3 questions!"
+          : JSON.stringify({ action: "PASS", reason: "Great Socratic coaching." }),
+      { inputTokens: 1000, outputTokens: 200 },
+    );
+
+    const store = new JsonlUsageStore(storePath);
+    const app = await buildServer(
+      {
+        port: 0,
+        primaryModel: "us.anthropic.claude-sonnet-4-6",
+        redTeamModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        provider,
+        usageStore: store,
+        stripeReporter,
+        auth: {
+          allowUnauthenticated: false,
+          adminKey: ADMIN_KEY,
+          apiKeys: [
+            {
+              clientId: "roadschool-atlas",
+              key: RS_KEY,
+              allowedTemplates: ["roadschool-coach"],
+              rateLimitPerMinute: 60,
+              stripeCustomerId: "cus_roadschool_123",
+              billingMode: "markup",
+              markupMultiplier: 3,
+              baseFeePerTurnMicroUsd: 0,
+            },
+            {
+              clientId: "voc-staging",
+              key: VOC_KEY,
+              allowedTemplates: ["voc-*"],
+              rateLimitPerMinute: 120,
+              stripeCustomerId: "cus_voc_456",
+              billingMode: "per_turn",
+              markupMultiplier: 1,
+              baseFeePerTurnMicroUsd: 10_000, // $0.01 flat per turn
+            },
+          ],
+        },
+      },
+      { logger: false },
+    );
+
+    try {
+      // 1. Roadschool Atlas full turn (markup 3x: COGS 8000 -> Billable 24000 micro-USD)
+      const rsTurn = await app.inject({
+        method: "POST",
+        url: "/v1/turn",
+        headers: { authorization: `Bearer ${RS_KEY}` },
+        payload: {
+          templateId: "roadschool-coach",
+          userMessage: "Help me plan my Yellowstone project",
+        },
+      });
+      assert.equal(rsTurn.statusCode, 200);
+      const rsBody = AuditResponse.parse(rsTurn.json());
+      assert.equal(rsBody.usage?.cogsMicroUsd, 8000);
+      assert.equal(rsBody.usage?.billableMicroUsd, 24000);
+
+      // 2. VOC full turn (per_turn flat $0.01 = 10000 micro-USD)
+      const vocTurn = await app.inject({
+        method: "POST",
+        url: "/v1/turn",
+        headers: { authorization: `Bearer ${VOC_KEY}` },
+        payload: {
+          templateId: "voc-saas",
+          userMessage: "Where is CSV export?",
+        },
+      });
+      assert.equal(vocTurn.statusCode, 200);
+      const vocBody = AuditResponse.parse(vocTurn.json());
+      assert.equal(vocBody.usage?.cogsMicroUsd, 8000);
+      assert.equal(vocBody.usage?.billableMicroUsd, 10_000);
+
+      // 3. Stripe meter events received for both clients with idempotent identifier
+      assert.equal(stripeCalls.length, 2);
+      assert.equal(stripeCalls[0]?.url, "https://api.stripe.com/v1/billing/meter_events");
+      assert.equal(stripeCalls[0]?.auth, "Bearer sk_test_mock_123");
+      const rsParams = new URLSearchParams(stripeCalls[0]?.body);
+      assert.equal(rsParams.get("event_name"), "bna_audited_turn");
+      assert.equal(rsParams.get("payload[stripe_customer_id]"), "cus_roadschool_123");
+      assert.equal(rsParams.get("payload[value]"), "1");
+      assert.ok(rsParams.get("identifier"));
+
+      // 4. Admin usage endpoint rejects regular client key (401) and accepts ADMIN_KEY (200)
+      const denied = await app.inject({
+        method: "GET",
+        url: "/v1/admin/usage",
+        headers: { authorization: `Bearer ${RS_KEY}` },
+      });
+      assert.equal(denied.statusCode, 401);
+
+      const adminRes = await app.inject({
+        method: "GET",
+        url: "/v1/admin/usage",
+        headers: { authorization: `Bearer ${ADMIN_KEY}` },
+      });
+      assert.equal(adminRes.statusCode, 200);
+      const adminData = adminRes.json();
+      assert.equal(adminData.summary.totals.turns, 2);
+      assert.equal(adminData.summary.totals.cogsMicroUsd, 16_000);
+      assert.equal(adminData.summary.totals.billableMicroUsd, 34_000);
+      assert.equal(adminData.summary.totals.stripeReportedCount, 2);
+      assert.equal(adminData.summary.clients.length, 2);
+
+      // 5. CSV export & HTML dashboard work
+      const csvRes = await app.inject({
+        method: "GET",
+        url: "/v1/admin/usage.csv",
+        headers: { authorization: `Bearer ${ADMIN_KEY}` },
+      });
+      assert.equal(csvRes.statusCode, 200);
+      assert.ok(csvRes.body.includes("roadschool-atlas"));
+      assert.ok(csvRes.body.includes("cus_voc_456"));
+
+      const dashRes = await app.inject({ method: "GET", url: "/dashboard" });
+      assert.equal(dashRes.statusCode, 200);
+      assert.ok(dashRes.body.includes("Brave New Agent"));
+      assert.ok(!dashRes.body.includes(ADMIN_KEY));
+
+      // 6. Durable JSONL store reloads persisted records & Stripe reported flags cleanly
+      const reloaded = new JsonlUsageStore(storePath);
+      const reloadedSummary = reloaded.summarize();
+      assert.equal(reloadedSummary.totals.turns, 2);
+      assert.equal(reloadedSummary.totals.stripeReportedCount, 2);
+    } finally {
+      await app.close();
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

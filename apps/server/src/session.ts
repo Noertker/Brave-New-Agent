@@ -7,6 +7,7 @@ import {
   type SessionTemplate,
   type TurnContext,
 } from "@bna/shared";
+import type { AuthenticatedClient } from "./auth.js";
 import { EventBus, newId } from "./bus.js";
 import type { Config } from "./config.js";
 import { Arbitrator } from "./nodes/arbitrator.js";
@@ -32,7 +33,7 @@ export class Session {
     private deliver: (msg: ServerMessage) => void,
     template: SessionTemplate = BUILTIN_TEMPLATES.default,
     onAudit?: (event: AuditEvent) => void,
-    clientId?: string,
+    client?: AuthenticatedClient,
   ) {
     this.id = newId();
     this.template = template;
@@ -40,7 +41,12 @@ export class Session {
     this.nodes = [
       new PrimaryAgent(this.bus, cfg.provider, cfg.primaryModel, template.primarySystem),
       new RedTeamAgent(this.bus, cfg.provider, cfg.redTeamModel, template),
-      new Arbitrator(this.bus, template, undefined, clientId),
+      new Arbitrator(this.bus, template, undefined, client?.clientId, {
+        providerName: cfg.provider.name,
+        client,
+        usageStore: cfg.usageStore,
+        stripeReporter: cfg.stripeReporter,
+      }),
     ];
     for (const n of this.nodes) n.start();
 

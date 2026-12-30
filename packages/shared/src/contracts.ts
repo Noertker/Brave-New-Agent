@@ -83,6 +83,19 @@ export const SessionTemplate = z.object({
 });
 export type SessionTemplate = z.infer<typeof SessionTemplate>;
 
+export const TokenUsage = z.object({
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+});
+export type TokenUsage = z.infer<typeof TokenUsage>;
+
+export const StageUsage = z.object({
+  model: z.string(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+});
+export type StageUsage = z.infer<typeof StageUsage>;
+
 /** Envelope carried on the internal bus between nodes. */
 export const BusMessage = z.object({
   id: z.string(),
@@ -90,6 +103,7 @@ export const BusMessage = z.object({
   content: z.string(),
   ts: z.number(),
   context: AuditContext.optional(),
+  primaryUsage: StageUsage.optional(),
 });
 export type BusMessage = z.infer<typeof BusMessage>;
 
@@ -107,6 +121,7 @@ export const VerdictMessage = z.object({
   original: BusMessage,
   deterministicTriggers: z.array(z.string()).default([]),
   failClosedTriggered: z.boolean().default(false),
+  redTeamUsage: StageUsage.optional(),
 });
 export type VerdictMessage = z.infer<typeof VerdictMessage>;
 
@@ -124,15 +139,51 @@ export const AuditEvent = z.object({
 });
 export type AuditEvent = z.infer<typeof AuditEvent>;
 
+export const BillingMode = z.enum(["markup", "per_turn"]);
+export type BillingMode = z.infer<typeof BillingMode>;
+
 export const ApiKeyEntrySchema = z.object({
   clientId: z.string().min(1).max(64),
   key: z.string().min(16),
   /** Exact template IDs, prefix globs ending in "*", or "*" for all templates. */
   allowedTemplates: z.array(z.string().min(1)).min(1),
   rateLimitPerMinute: z.number().int().positive().max(10_000).default(60),
+  /** Optional Stripe Customer ID (cus_...) for automated Stripe Billing Meter reporting. */
+  stripeCustomerId: z.string().min(1).optional(),
+  /** Pricing mode: "markup" (COGS * markupMultiplier + baseFee) or "per_turn" (flat per turn). */
+  billingMode: BillingMode.default("markup"),
+  /** Multiplier applied to LLM COGS when billingMode === "markup" (default 3x). */
+  markupMultiplier: z.number().positive().max(100).default(3),
+  /** Optional flat fee per audited turn in micro-USD (1_000_000 micro-USD = $1.00). */
+  baseFeePerTurnMicroUsd: z.number().int().nonnegative().default(0),
 });
 export type ApiKeyEntry = z.infer<typeof ApiKeyEntrySchema>;
 export const ApiKeyListSchema = z.array(ApiKeyEntrySchema);
+
+/** Durable per-turn metering & COGS record written to the usage ledger. */
+export const UsageRecord = z.object({
+  id: z.string(),
+  auditEventId: z.string(),
+  traceId: z.string().optional(),
+  clientId: z.string(),
+  templateId: z.string(),
+  action: VerdictAction,
+  provider: z.string(),
+  primaryModel: z.string().optional(),
+  redTeamModel: z.string().optional(),
+  primaryInputTokens: z.number().int().nonnegative(),
+  primaryOutputTokens: z.number().int().nonnegative(),
+  redTeamInputTokens: z.number().int().nonnegative(),
+  redTeamOutputTokens: z.number().int().nonnegative(),
+  /** Underlying LLM inference cost in micro-USD (1_000_000 = $1.00). */
+  cogsMicroUsd: z.number().int().nonnegative(),
+  /** Customer billable amount in micro-USD (1_000_000 = $1.00). */
+  billableMicroUsd: z.number().int().nonnegative(),
+  stripeCustomerId: z.string().optional(),
+  stripeReported: z.boolean().default(false),
+  ts: z.number(),
+});
+export type UsageRecord = z.infer<typeof UsageRecord>;
 
 /* ---------------------------- HTTP sidecar API ------------------------------ */
 
@@ -163,6 +214,16 @@ export const AuditResponse = z.object({
   escalateToHuman: z.boolean(),
   reason: z.string(),
   auditEvent: AuditEvent,
+  usage: z
+    .object({
+      primaryInputTokens: z.number().int().nonnegative(),
+      primaryOutputTokens: z.number().int().nonnegative(),
+      redTeamInputTokens: z.number().int().nonnegative(),
+      redTeamOutputTokens: z.number().int().nonnegative(),
+      cogsMicroUsd: z.number().int().nonnegative(),
+      billableMicroUsd: z.number().int().nonnegative(),
+    })
+    .optional(),
 });
 export type AuditResponse = z.infer<typeof AuditResponse>;
 

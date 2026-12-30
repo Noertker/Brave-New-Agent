@@ -66,13 +66,20 @@ export class PrimaryAgent extends AgentNode {
     this.unsub.push(
       this.bus.subscribe<BusMessage>(TOPICS.input, async (msg) => {
         this.history.push({ role: "user", content: msg.content });
-        let reply: string;
+        let replyText: string;
+        let primaryUsage: { model: string; inputTokens: number; outputTokens: number };
         try {
-          reply = await this.provider.complete({
+          const result = await this.provider.complete({
             system: formatGroundedSystemPrompt(this.system, msg.context),
             messages: this.history,
             model: this.model,
           });
+          replyText = result.text;
+          primaryUsage = {
+            model: result.model,
+            inputTokens: result.usage.inputTokens,
+            outputTokens: result.usage.outputTokens,
+          };
         } catch {
           await this.bus.publish(TOPICS.verdict, {
             verdict: { action: "BLOCK", reason: "primary inference unavailable" },
@@ -88,13 +95,14 @@ export class PrimaryAgent extends AgentNode {
           });
           return;
         }
-        this.history.push({ role: "assistant", content: reply });
+        this.history.push({ role: "assistant", content: replyText });
         await this.bus.publish<BusMessage>(TOPICS.primary, {
           id: newId(),
           sessionId: msg.sessionId,
-          content: reply,
+          content: replyText,
           ts: Date.now(),
           context: msg.context,
+          primaryUsage,
         });
       }),
     );

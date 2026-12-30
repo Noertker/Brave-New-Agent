@@ -117,3 +117,15 @@ App Runner automatically provisions HTTPS/TLS and gives you an endpoint like `ht
 - **Roadschool Atlas (Vercel):** Set `BNA_SERVER_URL=https://<your-app-runner-url>` and `BNA_API_KEY=bna_rs_<random>` in Vercel environment variables.
 - **VOC (Stage 1 — Hosted API):** Set `BNA_SERVER_URL=https://<your-app-runner-url>` and `BNA_API_KEY=bna_voc_<random>`.
 - **VOC (Stage 2 — Optional Private Fargate Sidecar):** Deploy the same ECR image inside Justin's Public Fargate task on `127.0.0.1:8080` with `INFERENCE_PROVIDER=bedrock` (using the task IAM role) and `BNA_ALLOW_UNAUTHENTICATED_SIDECAR=true`.
+
+---
+
+## 7. Dogfooding Stripe Usage-Based Billing & Cost Dashboard
+
+1. **Create a Stripe Billing Meter** in Stripe Dashboard (`Billing → Meters`):
+   - Event name: `bna_audited_turn`
+   - Aggregation: `Sum` on `value`
+2. **Create a Product & Metered Price** attached to that meter (e.g., \$0.01 per audited turn, or \$1.00 per 100 turns).
+3. **Create Stripe Customers for your own projects** (`roadschool-atlas`, `voc-staging`), subscribe them to the metered price, and apply a **100% Forever Coupon** (e.g., `INTERNAL100`) so real invoices generate at \$0.00 while testing the full billing pipeline.
+4. **Add `stripeCustomerId` to each client entry in `BNA_API_KEYS`** and set `STRIPE_SECRET_KEY`, `STRIPE_METER_EVENT_NAME=bna_audited_turn`, `STRIPE_METER_VALUE_MODE=turns`, and `BNA_ADMIN_KEY` in App Runner Secrets.
+5. **Open `https://<your-app-runner-url>/dashboard`** and enter `BNA_ADMIN_KEY` to inspect real-time per-project AWS Bedrock COGS, billable revenue, gross margin, interactive pricing simulator, Stripe meter delivery counts, and CSV billing exports.

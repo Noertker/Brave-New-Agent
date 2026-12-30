@@ -7,7 +7,9 @@ import {
   type ServerMessage,
   type SessionTemplate,
   type TurnRequest,
+  type UsageRecord,
 } from "@bna/shared";
+import type { AuthenticatedClient } from "./auth.js";
 import { EventBus, newId } from "./bus.js";
 import type { Config } from "./config.js";
 import { Arbitrator } from "./nodes/arbitrator.js";
@@ -18,8 +20,10 @@ function toAuditResponse(
   msg: ServerMessage,
   auditEvent: AuditEvent,
   template: SessionTemplate,
+  usageRecord?: UsageRecord,
 ): AuditResponse {
-  const delivered = auditEvent.action === "PASS" || auditEvent.action === "MODIFY" || auditEvent.action === "FLAG";
+  const delivered =
+    auditEvent.action === "PASS" || auditEvent.action === "MODIFY" || auditEvent.action === "FLAG";
   const escalateToHuman = auditEvent.action === "ESCALATE";
   const finalReply =
     msg.type === "output" || msg.type === "blocked" || msg.type === "flagged"
@@ -35,6 +39,16 @@ function toAuditResponse(
     escalateToHuman,
     reason: auditEvent.reason,
     auditEvent,
+    usage: usageRecord
+      ? {
+          primaryInputTokens: usageRecord.primaryInputTokens,
+          primaryOutputTokens: usageRecord.primaryOutputTokens,
+          redTeamInputTokens: usageRecord.redTeamInputTokens,
+          redTeamOutputTokens: usageRecord.redTeamOutputTokens,
+          cogsMicroUsd: usageRecord.cogsMicroUsd,
+          billableMicroUsd: usageRecord.billableMicroUsd,
+        }
+      : undefined,
   };
 }
 
@@ -46,12 +60,22 @@ export async function runAudit(
   cfg: Config,
   req: AuditRequest,
   template: SessionTemplate,
-  clientId?: string,
+  client?: AuthenticatedClient,
 ): Promise<AuditResponse> {
   const bus = new EventBus();
   const sessionId = newId();
+  let capturedUsage: UsageRecord | undefined;
+
   const redTeam = new RedTeamAgent(bus, cfg.provider, cfg.redTeamModel, template);
-  const arbitrator = new Arbitrator(bus, template, req.traceId, clientId);
+  const arbitrator = new Arbitrator(bus, template, req.traceId, client?.clientId, {
+    providerName: cfg.provider.name,
+    client,
+    usageStore: cfg.usageStore,
+    stripeReporter: cfg.stripeReporter,
+    onUsageRecorded: (r) => {
+      capturedUsage = r;
+    },
+  });
 
   let capturedAudit: AuditEvent | undefined;
   let capturedOut: ServerMessage | undefined;
@@ -82,7 +106,7 @@ export async function runAudit(
   if (!capturedAudit || !capturedOut) {
     throw new Error("audit pipeline completed without producing a verdict");
   }
-  return toAuditResponse(capturedOut, capturedAudit, template);
+  return toAuditResponse(capturedOut, capturedAudit, template, capturedUsage);
 }
 
 /**
@@ -92,10 +116,12 @@ export async function runTurn(
   cfg: Config,
   req: TurnRequest,
   template: SessionTemplate,
-  clientId?: string,
+  client?: AuthenticatedClient,
 ): Promise<AuditResponse> {
   const bus = new EventBus();
   const sessionId = newId();
+  let capturedUsage: UsageRecord | undefined;
+
   const primary = new PrimaryAgent(
     bus,
     cfg.provider,
@@ -104,7 +130,15 @@ export async function runTurn(
     req.history ?? [],
   );
   const redTeam = new RedTeamAgent(bus, cfg.provider, cfg.redTeamModel, template);
-  const arbitrator = new Arbitrator(bus, template, req.traceId, clientId);
+  const arbitrator = new Arbitrator(bus, template, req.traceId, client?.clientId, {
+    providerName: cfg.provider.name,
+    client,
+    usageStore: cfg.usageStore,
+    stripeReporter: cfg.stripeReporter,
+    onUsageRecorded: (r) => {
+      capturedUsage = r;
+    },
+  });
 
   let capturedAudit: AuditEvent | undefined;
   let capturedOut: ServerMessage | undefined;
@@ -125,7 +159,9 @@ export async function runTurn(
       sessionId,
       content: req.userMessage,
       ts: Date.now(),
-      context: req.context ? { ...req.context, userMessage: req.userMessage } : { userMessage: req.userMessage },
+      context: req.context
+        ? { ...req.context, userMessage: req.userMessage }
+        : { userMessage: req.userMessage },
     };
     await bus.publish(TOPICS.input, input);
   } finally {
@@ -137,5 +173,5 @@ export async function runTurn(
   if (!capturedAudit || !capturedOut) {
     throw new Error("turn pipeline completed without producing a verdict");
   }
-  return toAuditResponse(capturedOut, capturedAudit, template);
+  return toAuditResponse(capturedOut, capturedAudit, template, capturedUsage);
 }

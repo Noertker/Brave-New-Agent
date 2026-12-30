@@ -15,16 +15,29 @@ import {
   isTemplateAllowed,
   type AuthenticatedClient,
 } from "./auth.js";
+import { JsonlUsageStore } from "./billing/store.js";
 import type { Config } from "./config.js";
+import { renderDashboardHtml } from "./dashboard.js";
 import { runAudit, runTurn } from "./pipeline.js";
 import { Session } from "./session.js";
+
+function parseOptionalNumber(raw: unknown): number | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
 
 export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: opts.logger ?? true, bodyLimit: 256 * 1024 });
   await app.register(websocket);
 
+  const resolvedCfg: Config = {
+    ...cfg,
+    usageStore: cfg.usageStore ?? new JsonlUsageStore(),
+  };
+
   const authenticator = new ApiKeyAuthenticator(
-    cfg.auth ?? { apiKeys: [], allowUnauthenticated: true },
+    resolvedCfg.auth ?? { apiKeys: [], allowUnauthenticated: true },
   );
   const rateLimiter = new ClientRateLimiter();
 
@@ -36,6 +49,15 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       return null;
     }
     return client;
+  }
+
+  function authenticateAdminHttp(request: FastifyRequest, reply: FastifyReply): boolean {
+    const token = extractBearerToken(request.headers.authorization, request.headers["x-api-key"]);
+    if (!authenticator.authenticateAdmin(token)) {
+      reply.code(401).send({ error: "admin_unauthorized" });
+      return false;
+    }
+    return true;
   }
 
   function enforceRateLimit(client: AuthenticatedClient, reply: FastifyReply): boolean {
@@ -50,10 +72,43 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
 
   app.get("/health", async () => ({
     ok: true,
-    provider: cfg.provider.name,
+    provider: resolvedCfg.provider.name,
     authEnabled: authenticator.enabled,
+    stripeEnabled: Boolean(resolvedCfg.stripeReporter),
     templates: listTemplates().map((t) => t.id),
   }));
+
+  app.get("/dashboard", async (_request, reply) => {
+    reply.type("text/html; charset=utf-8").send(renderDashboardHtml());
+  });
+
+  app.get("/v1/admin/usage", async (request, reply) => {
+    if (!authenticateAdminHttp(request, reply)) return;
+    const q = (request.query ?? {}) as Record<string, unknown>;
+    const sinceTs = parseOptionalNumber(q.sinceTs);
+    const untilTs = parseOptionalNumber(q.untilTs);
+    const clientId = typeof q.clientId === "string" && q.clientId.trim() ? q.clientId.trim() : undefined;
+    const limit = parseOptionalNumber(q.limit) ?? 50;
+
+    return {
+      summary: resolvedCfg.usageStore!.summarize({ sinceTs, untilTs, clientId }),
+      recent: resolvedCfg.usageStore!.listRecent({ limit, clientId }),
+    };
+  });
+
+  app.get("/v1/admin/usage.csv", async (request, reply) => {
+    if (!authenticateAdminHttp(request, reply)) return;
+    const q = (request.query ?? {}) as Record<string, unknown>;
+    const sinceTs = parseOptionalNumber(q.sinceTs);
+    const untilTs = parseOptionalNumber(q.untilTs);
+    const clientId = typeof q.clientId === "string" && q.clientId.trim() ? q.clientId.trim() : undefined;
+
+    const csv = resolvedCfg.usageStore!.toCsv({ sinceTs, untilTs, clientId });
+    reply
+      .header("content-disposition", 'attachment; filename="brave-new-agent-usage.csv"')
+      .type("text/csv; charset=utf-8")
+      .send(csv);
+  });
 
   app.get("/v1/templates", async (request, reply) => {
     const client = authenticateHttp(request, reply);
@@ -91,7 +146,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     if (!isTemplateAllowed(client.allowedTemplates, template.id)) {
       return reply.code(403).send({ error: "template_not_allowed", templateId: template.id });
     }
-    return runAudit(cfg, parsed.data, template, client.clientId);
+    return runAudit(resolvedCfg, parsed.data, template, client);
   });
 
   app.post("/v1/turn", async (request, reply) => {
@@ -113,7 +168,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     if (!isTemplateAllowed(client.allowedTemplates, template.id)) {
       return reply.code(403).send({ error: "template_not_allowed", templateId: template.id });
     }
-    return runTurn(cfg, parsed.data, template, client.clientId);
+    return runTurn(resolvedCfg, parsed.data, template, client);
   });
 
   app.register(async (f) => {
@@ -141,7 +196,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
         return;
       }
 
-      const session = new Session(cfg, send, template, undefined, client.clientId);
+      const session = new Session(resolvedCfg, send, template, undefined, client);
       app.log.info(`session ${session.id} connected (client=${client.clientId}, template=${template.id})`);
 
       socket.on("message", async (raw: Buffer) => {

@@ -1,4 +1,4 @@
-import type { CompletionRequest, InferenceProvider } from "./provider.js";
+import type { CompletionRequest, CompletionResult, InferenceProvider } from "./provider.js";
 
 /**
  * Works against any OpenAI-compatible /v1/chat/completions endpoint:
@@ -13,7 +13,8 @@ export class OpenAICompatProvider implements InferenceProvider {
     private apiKey?: string,
   ) {}
 
-  async complete(req: CompletionRequest): Promise<string> {
+  async complete(req: CompletionRequest): Promise<CompletionResult> {
+    const model = req.model ?? this.defaultModel;
     const res = await fetch(`${this.baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: {
@@ -21,7 +22,7 @@ export class OpenAICompatProvider implements InferenceProvider {
         ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
       },
       body: JSON.stringify({
-        model: req.model ?? this.defaultModel,
+        model,
         max_tokens: req.maxTokens ?? 1024,
         messages: [{ role: "system", content: req.system }, ...req.messages],
       }),
@@ -31,7 +32,15 @@ export class OpenAICompatProvider implements InferenceProvider {
     }
     const data = (await res.json()) as {
       choices: Array<{ message: { content: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
-    return data.choices[0]?.message?.content ?? "";
+    return {
+      text: data.choices[0]?.message?.content ?? "",
+      model,
+      usage: {
+        inputTokens: data.usage?.prompt_tokens ?? 0,
+        outputTokens: data.usage?.completion_tokens ?? 0,
+      },
+    };
   }
 }

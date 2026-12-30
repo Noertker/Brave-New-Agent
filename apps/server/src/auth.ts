@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { ApiKeyListSchema, type ApiKeyEntry } from "@bna/shared";
+import { ApiKeyListSchema, type ApiKeyEntry, type BillingMode } from "@bna/shared";
 
 export type { ApiKeyEntry };
 
@@ -8,12 +8,18 @@ export interface AuthConfig {
   apiKeys: ApiKeyEntry[];
   /** Explicit escape hatch for private 127.0.0.1 sidecars without API keys in production. */
   allowUnauthenticated: boolean;
+  /** Separate admin Bearer key protecting /v1/admin/* cost & billing endpoints. */
+  adminKey?: string;
 }
 
 export interface AuthenticatedClient {
   clientId: string;
   allowedTemplates: string[];
   rateLimitPerMinute: number;
+  stripeCustomerId?: string;
+  billingMode: BillingMode;
+  markupMultiplier: number;
+  baseFeePerTurnMicroUsd: number;
 }
 
 function sha256(value: string): Buffer {
@@ -22,7 +28,8 @@ function sha256(value: string): Buffer {
 
 export function parseApiKeysEnv(raw?: string): ApiKeyEntry[] {
   if (!raw || !raw.trim()) return [];
-  return ApiKeyListSchema.parse(JSON.parse(raw));
+  const parsed = JSON.parse(raw);
+  return ApiKeyListSchema.parse(parsed);
 }
 
 export function isTemplateAllowed(allowedTemplates: string[], templateId: string): boolean {
@@ -54,6 +61,7 @@ export function extractBearerToken(
 
 export class ApiKeyAuthenticator {
   private readonly entries: Array<{ digest: Buffer; client: AuthenticatedClient }>;
+  private readonly adminDigest?: Buffer;
 
   constructor(private readonly config: AuthConfig) {
     this.entries = config.apiKeys.map((entry) => ({
@@ -62,12 +70,21 @@ export class ApiKeyAuthenticator {
         clientId: entry.clientId,
         allowedTemplates: entry.allowedTemplates,
         rateLimitPerMinute: entry.rateLimitPerMinute,
+        stripeCustomerId: entry.stripeCustomerId,
+        billingMode: entry.billingMode ?? "markup",
+        markupMultiplier: entry.markupMultiplier ?? 3,
+        baseFeePerTurnMicroUsd: entry.baseFeePerTurnMicroUsd ?? 0,
       },
     }));
+    this.adminDigest = config.adminKey ? sha256(config.adminKey) : undefined;
   }
 
   get enabled(): boolean {
     return this.entries.length > 0 || !this.config.allowUnauthenticated;
+  }
+
+  get adminAuthEnabled(): boolean {
+    return Boolean(this.adminDigest) || !this.config.allowUnauthenticated;
   }
 
   authenticate(token?: string): AuthenticatedClient | null {
@@ -76,6 +93,9 @@ export class ApiKeyAuthenticator {
         clientId: "local-unauthenticated",
         allowedTemplates: ["*"],
         rateLimitPerMinute: 10_000,
+        billingMode: "markup",
+        markupMultiplier: 3,
+        baseFeePerTurnMicroUsd: 0,
       };
     }
     if (!token) return null;
@@ -87,6 +107,12 @@ export class ApiKeyAuthenticator {
       }
     }
     return matched;
+  }
+
+  authenticateAdmin(token?: string): boolean {
+    if (!this.adminAuthEnabled) return true;
+    if (!this.adminDigest || !token) return false;
+    return timingSafeEqual(this.adminDigest, sha256(token));
   }
 }
 

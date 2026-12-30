@@ -1,4 +1,4 @@
-import type { ChatMessage } from "@bna/shared";
+import type { ChatMessage, TokenUsage } from "@bna/shared";
 
 export interface CompletionRequest {
   system: string;
@@ -7,10 +7,16 @@ export interface CompletionRequest {
   maxTokens?: number;
 }
 
-/** Single seam for all model calls — Claude API or any local OpenAI-compatible server. */
+export interface CompletionResult {
+  text: string;
+  model: string;
+  usage: TokenUsage;
+}
+
+/** Single seam for all model calls — Bedrock, Claude API, or any local OpenAI-compatible server. */
 export interface InferenceProvider {
   readonly name: string;
-  complete(req: CompletionRequest): Promise<string>;
+  complete(req: CompletionRequest): Promise<CompletionResult>;
 }
 
 /**
@@ -45,7 +51,7 @@ export class BoundedProvider implements InferenceProvider {
   ) {
     this.name = inner.name;
   }
-  complete(req: CompletionRequest): Promise<string> {
+  complete(req: CompletionRequest): Promise<CompletionResult> {
     return this.sem.run(() => this.inner.complete(req));
   }
 }
