@@ -46,11 +46,12 @@ export async function runAudit(
   cfg: Config,
   req: AuditRequest,
   template: SessionTemplate,
+  clientId?: string,
 ): Promise<AuditResponse> {
   const bus = new EventBus();
   const sessionId = newId();
   const redTeam = new RedTeamAgent(bus, cfg.provider, cfg.redTeamModel, template);
-  const arbitrator = new Arbitrator(bus, template, req.traceId);
+  const arbitrator = new Arbitrator(bus, template, req.traceId, clientId);
 
   let capturedAudit: AuditEvent | undefined;
   let capturedOut: ServerMessage | undefined;
@@ -91,6 +92,7 @@ export async function runTurn(
   cfg: Config,
   req: TurnRequest,
   template: SessionTemplate,
+  clientId?: string,
 ): Promise<AuditResponse> {
   const bus = new EventBus();
   const sessionId = newId();
@@ -102,7 +104,7 @@ export async function runTurn(
     req.history ?? [],
   );
   const redTeam = new RedTeamAgent(bus, cfg.provider, cfg.redTeamModel, template);
-  const arbitrator = new Arbitrator(bus, template, req.traceId);
+  const arbitrator = new Arbitrator(bus, template, req.traceId, clientId);
 
   let capturedAudit: AuditEvent | undefined;
   let capturedOut: ServerMessage | undefined;

@@ -114,6 +114,7 @@ export type VerdictMessage = z.infer<typeof VerdictMessage>;
 export const AuditEvent = z.object({
   id: z.string(),
   traceId: z.string().optional(),
+  clientId: z.string().optional(),
   templateId: z.string(),
   action: VerdictAction,
   reason: z.string(),
@@ -122,6 +123,16 @@ export const AuditEvent = z.object({
   ts: z.number(),
 });
 export type AuditEvent = z.infer<typeof AuditEvent>;
+
+export const ApiKeyEntrySchema = z.object({
+  clientId: z.string().min(1).max(64),
+  key: z.string().min(16),
+  /** Exact template IDs, prefix globs ending in "*", or "*" for all templates. */
+  allowedTemplates: z.array(z.string().min(1)).min(1),
+  rateLimitPerMinute: z.number().int().positive().max(10_000).default(60),
+});
+export type ApiKeyEntry = z.infer<typeof ApiKeyEntrySchema>;
+export const ApiKeyListSchema = z.array(ApiKeyEntrySchema);
 
 /* ---------------------------- HTTP sidecar API ------------------------------ */
 

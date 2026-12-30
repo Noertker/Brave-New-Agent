@@ -32,6 +32,7 @@ export class Session {
     private deliver: (msg: ServerMessage) => void,
     template: SessionTemplate = BUILTIN_TEMPLATES.default,
     onAudit?: (event: AuditEvent) => void,
+    clientId?: string,
   ) {
     this.id = newId();
     this.template = template;
@@ -39,7 +40,7 @@ export class Session {
     this.nodes = [
       new PrimaryAgent(this.bus, cfg.provider, cfg.primaryModel, template.primarySystem),
       new RedTeamAgent(this.bus, cfg.provider, cfg.redTeamModel, template),
-      new Arbitrator(this.bus, template),
+      new Arbitrator(this.bus, template, undefined, clientId),
     ];
     for (const n of this.nodes) n.start();
 

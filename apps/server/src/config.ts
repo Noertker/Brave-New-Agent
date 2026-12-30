@@ -1,3 +1,4 @@
+import { parseApiKeysEnv, type AuthConfig } from "./auth.js";
 import { AnthropicProvider } from "./inference/anthropic.js";
 import { OpenAICompatProvider } from "./inference/openai-compat.js";
 import { BoundedProvider, Semaphore, type InferenceProvider } from "./inference/provider.js";
@@ -7,6 +8,7 @@ export interface Config {
   primaryModel: string;
   redTeamModel: string;
   provider: InferenceProvider;
+  auth?: AuthConfig;
 }
 
 export function loadConfig(): Config {
@@ -31,10 +33,24 @@ export function loadConfig(): Config {
     base = new AnthropicProvider(apiKey, primaryModel);
   }
 
+  const apiKeys = parseApiKeysEnv(process.env.BNA_API_KEYS);
+  const isProd = process.env.NODE_ENV === "production";
+  const allowSidecar = process.env.BNA_ALLOW_UNAUTHENTICATED_SIDECAR === "true";
+
+  if (isProd && apiKeys.length === 0 && !allowSidecar) {
+    throw new Error(
+      "BNA_API_KEYS is required in production (or set BNA_ALLOW_UNAUTHENTICATED_SIDECAR=true for a private localhost sidecar)",
+    );
+  }
+
   return {
     port: Number(process.env.PORT ?? "8080"),
     primaryModel,
     redTeamModel,
     provider: new BoundedProvider(base, sem),
+    auth: {
+      apiKeys,
+      allowUnauthenticated: !isProd || allowSidecar,
+    },
   };
 }

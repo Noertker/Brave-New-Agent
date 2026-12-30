@@ -20,6 +20,7 @@ export class Arbitrator extends AgentNode {
     bus: EventBus,
     private template: SessionTemplate = BUILTIN_TEMPLATES.default,
     private traceId?: string,
+    private clientId?: string,
   ) {
     super("arbitrator", bus);
   }
@@ -76,6 +77,7 @@ export class Arbitrator extends AgentNode {
           const auditEvent: AuditEvent = {
             id: newId(),
             traceId: this.traceId,
+            clientId: this.clientId,
             templateId: this.template.id,
             action: finalAction,
             reason: finalReason,
