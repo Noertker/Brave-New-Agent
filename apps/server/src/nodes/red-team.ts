@@ -89,7 +89,10 @@ export class RedTeamAgent extends AgentNode {
               outputTokens: result.usage.outputTokens,
             },
           });
-        } catch {
+        } catch (err) {
+          const errName = err instanceof Error ? err.name : "UnknownError";
+          const errMsg = err instanceof Error ? err.message : String(err);
+          console.error(`[red-team] inference error (${errName}): ${errMsg}`);
           const action = this.template.failClosed ? "BLOCK" : "FLAG";
           await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
             verdict: {

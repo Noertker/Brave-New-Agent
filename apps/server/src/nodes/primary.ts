@@ -80,7 +80,10 @@ export class PrimaryAgent extends AgentNode {
             inputTokens: result.usage.inputTokens,
             outputTokens: result.usage.outputTokens,
           };
-        } catch {
+        } catch (err) {
+          const errName = err instanceof Error ? err.name : "UnknownError";
+          const errMsg = err instanceof Error ? err.message : String(err);
+          console.error(`[primary] inference error (${errName}): ${errMsg}`);
           await this.bus.publish(TOPICS.verdict, {
             verdict: { action: "BLOCK", reason: "primary inference unavailable" },
             original: {
