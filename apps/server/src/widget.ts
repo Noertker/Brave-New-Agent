@@ -8,7 +8,9 @@
  */
 
 export function renderChatWidgetJs(): string {
-  return `(() => {
+  return `// SPDX-License-Identifier: MIT
+// Brave New Agent <bna-chat> Standalone Widget (MIT Licensed)
+(() => {
   if (customElements.get("bna-chat")) return;
 
   function escapeHtml(str) {
