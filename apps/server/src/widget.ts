@@ -1012,16 +1012,16 @@ export function renderEmbedPageHtml(): string {
         <div class="sub">Test your exact scope &amp; UX live, then copy the drop-in embed snippet.</div>
 
         <label for="apiKey">Client API Key (stored in sessionStorage only)</label>
-        <input id="apiKey" type="password" placeholder="bna_rs_... or bna_voc_..." />
+        <input id="apiKey" type="password" placeholder="bna_..." />
 
         <div class="row">
           <div>
             <label for="templateId">Template</label>
             <select id="templateId">
-              <option value="roadschool-coach">roadschool-coach</option>
-              <option value="voc-saas">voc-saas</option>
-              <option value="voc-ecommerce">voc-ecommerce</option>
-              <option value="voc-local">voc-local</option>
+              <option value="edtech-socratic-coach">edtech-socratic-coach</option>
+              <option value="saas-support">saas-support</option>
+              <option value="ecommerce-support">ecommerce-support</option>
+              <option value="local-front-desk">local-front-desk</option>
             </select>
           </div>
           <div>
@@ -1035,8 +1035,8 @@ export function renderEmbedPageHtml(): string {
 
         <div class="row">
           <div>
-            <label for="title">Chat Title</label>
-            <input id="title" value="Roadschool Atlas Project Coach" />
+            <label for="title">Chat Heading</label>
+            <input id="title" value="Field Study Project Coach" />
           </div>
           <div>
             <label for="accent">Accent Color</label>
@@ -1045,24 +1045,24 @@ export function renderEmbedPageHtml(): string {
         </div>
 
         <label for="subtitle">Subtitle</label>
-        <input id="subtitle" value="Scoped to Desert Ecology Journal &amp; related Roadschool Atlas projects" />
+        <input id="subtitle" value="Scoped to Desert Ecology Field Journal &amp; related curriculum projects" />
 
         <label for="starters">Starter Prompts (| separated)</label>
         <input id="starters" value="Help me plan step 1|What materials do I need?|Show related projects" />
 
         <label for="excerpt">Current &amp; Related Project Context (approvedExcerpts)</label>
         <textarea id="excerpt">CURRENT PROJECT: Desert Ecology Field Journal (Grades 5-7). Observe 3 native desert plants and 2 animal tracks during your Southwest trip, sketch adaptations, and write a 1-page reflection.
-RELATED ROADSCHOOL ATLAS PROJECTS:
+RELATED PROJECTS:
 1. Night Sky Constellation Map (Southwest Dark Skies)
 2. National Park Junior Ranger Geology Lab</textarea>
 
         <label for="rules">Customer Policy Rules (one per line)</label>
-        <textarea id="rules">SCOPE: Only discuss the current Roadschool Atlas project and related Roadschool Atlas projects listed in approvedExcerpts.
-OFF-TOPIC REDIRECT: Warmly decline anything outside Roadschool Atlas (video games, pop culture, unrelated homework, external sites) and steer back to the project.
+        <textarea id="rules">SCOPE: Only discuss the current study project and related curriculum projects listed in approvedExcerpts.
+OFF-TOPIC REDIRECT: Warmly decline anything outside the approved curriculum (video games, pop culture, unrelated homework, external sites) and steer back to the project.
 SOCRATIC COACHING: Ask guiding questions and never write the finished journal or essay for the student.</textarea>
 
         <label for="urls">Allowed URLs (one per line, optional)</label>
-        <textarea id="urls" style="min-height:48px">https://roadschoolatlas.com/projects/desert-ecology</textarea>
+        <textarea id="urls" style="min-height:48px">https://example.org/projects/desert-ecology</textarea>
 
         <button class="btn" id="applyBtn" type="button">Apply to Live Widget</button>
         <button class="btn secondary" id="copyBtn" type="button">Copy Embed Snippet</button>
@@ -1076,7 +1076,7 @@ SOCRATIC COACHING: Ask guiding questions and never write the finished journal or
           <bna-chat
             id="demoChat"
             endpoint="/v1/turn/stream"
-            template-id="roadschool-coach"
+            template-id="edtech-socratic-coach"
             theme="dark"
             show-audit="true"
             show-timestamps="true"
@@ -1092,7 +1092,7 @@ SOCRATIC COACHING: Ask guiding questions and never write the finished journal or
       document.body.classList.add("widget-only");
       const el = document.createElement("bna-chat");
       el.setAttribute("endpoint", params.get("endpoint") || "/v1/turn/stream");
-      el.setAttribute("template-id", params.get("template") || "roadschool-coach");
+      el.setAttribute("template-id", params.get("template") || "edtech-socratic-coach");
       el.setAttribute("title", params.get("title") || "Project Coach");
       el.setAttribute("subtitle", params.get("subtitle") || "Real-time audited assistant");
       el.setAttribute("theme", params.get("theme") || "light");

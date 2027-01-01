@@ -193,6 +193,10 @@ export const SessionTemplate = z.object({
   auditPolicy: AuditPolicy.default("strict_sync"),
   /** Output token cap for the Security Team / Red-Team evaluator. */
   redTeamMaxTokens: z.number().int().positive().max(2048).default(256),
+  /** Optional built-in vertical template ID to inherit Tier 0 triggers and Tier 1 risk prototypes from. */
+  extendsTemplateId: z.string().min(1).max(64).optional(),
+  /** Optional custom Tier 1 embedding risk exemplars (merged with inherited prototypes if any). */
+  riskPrototypes: z.array(z.string().min(1)).max(20).optional(),
 });
 export type SessionTemplate = z.infer<typeof SessionTemplate>;
 
@@ -321,7 +325,7 @@ export type UsageRecord = z.infer<typeof UsageRecord>;
 
 export const AuditRequest = z
   .object({
-    templateId: z.string().min(1).default("voc-saas"),
+    templateId: z.string().min(1).default("saas-support"),
     /** Assistant candidate reply to audit (optional if submissionText is supplied for UGC moderation). */
     candidateReply: z.string().min(1).optional(),
     /** Input-only user-generated content (e.g. journal entry, place submission, comment) to screen without a reply. */
@@ -346,14 +350,14 @@ export type TriggerTestSample = z.infer<typeof TriggerTestSample>;
 
 /** Dry-run trigger & deterministic guardrail tester ($0 LLM cost, <1ms per sample). */
 export const TriggerTestRequest = z.object({
-  templateId: z.string().min(1).default("roadschool-coach"),
+  templateId: z.string().min(1).default("edtech-socratic-coach"),
   samples: z.array(TriggerTestSample).min(1).max(100),
   context: TurnContext.optional(),
 });
 export type TriggerTestRequest = z.infer<typeof TriggerTestRequest>;
 
 export const TurnRequest = z.object({
-  templateId: z.string().min(1).default("voc-saas"),
+  templateId: z.string().min(1).default("saas-support"),
   userMessage: z.string().min(1),
   history: z.array(ChatMessage).max(20).optional(),
   context: TurnContext.optional(),

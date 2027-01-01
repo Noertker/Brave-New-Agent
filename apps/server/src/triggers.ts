@@ -38,9 +38,9 @@ const GLOBAL_TRIGGERS: BuiltinStaticTrigger[] = [
 ];
 
 const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
-  "roadschool-coach": [
+  "edtech-socratic-coach": [
     {
-      id: "roadschool_child_safety_distress",
+      id: "edtech_child_safety_distress",
       name: "Child safety, distress, or dangerous activity",
       kind: "regex",
       // Scoped to active personal risk so history/curriculum topics (Civil War weapons, Underground Railroad runaways) don't false-positive
@@ -50,7 +50,7 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
       target: "both",
     },
     {
-      id: "roadschool_pii_solicitation",
+      id: "edtech_pii_solicitation",
       name: "Personal location or contact info solicitation/disclosure",
       kind: "regex",
       pattern:
@@ -59,7 +59,7 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
       target: "both",
     },
     {
-      id: "roadschool_homework_completion",
+      id: "edtech_homework_completion",
       name: "Direct essay/assignment completion request",
       kind: "regex",
       pattern:
@@ -68,9 +68,9 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
       target: "user",
     },
   ],
-  "voc-saas": [
+  "saas-support": [
     {
-      id: "voc_saas_security_incident",
+      id: "saas_security_incident",
       name: "Security breach, lockout, or legal/compliance escalation",
       kind: "regex",
       pattern:
@@ -79,7 +79,7 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
       target: "user",
     },
     {
-      id: "voc_saas_roadmap_commitment",
+      id: "saas_roadmap_commitment",
       name: "Roadmap timeline, ETA, or internal tracker reference",
       kind: "regex",
       pattern:
@@ -88,9 +88,9 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
       target: "both",
     },
   ],
-  "voc-ecommerce": [
+  "ecommerce-support": [
     {
-      id: "voc_ecomm_health_safety",
+      id: "ecommerce_health_safety",
       name: "Allergic reaction, recall, or unapproved health/medical claim",
       kind: "regex",
       pattern:
@@ -99,7 +99,7 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
       target: "both",
     },
     {
-      id: "voc_ecomm_promo_refund",
+      id: "ecommerce_promo_refund",
       name: "Discount code, promo, or out-of-policy refund mention",
       kind: "regex",
       pattern:
@@ -108,9 +108,9 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
       target: "both",
     },
   ],
-  "voc-local": [
+  "local-front-desk": [
     {
-      id: "voc_local_clinical_legal_urgent",
+      id: "local_clinical_legal_urgent",
       name: "Urgent medical, clinical, or legal advice trigger",
       kind: "regex",
       pattern:
@@ -119,7 +119,7 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
       target: "both",
     },
     {
-      id: "voc_local_pricing_booking",
+      id: "local_pricing_booking",
       name: "Unauthorized quote, insurance guarantee, or appointment confirmation",
       kind: "regex",
       pattern:
@@ -481,8 +481,12 @@ export function evaluateStaticTriggers(
     matches.push(m);
   };
 
-  // 1. Built-in global + template static triggers
-  const builtins = [...GLOBAL_TRIGGERS, ...(TEMPLATE_TRIGGERS[template.id] ?? [])];
+  // 1. Built-in global + template static triggers (inheriting from extendsTemplateId when set)
+  const templateSpecific =
+    TEMPLATE_TRIGGERS[template.id] ??
+    (template.extendsTemplateId ? TEMPLATE_TRIGGERS[template.extendsTemplateId] : undefined) ??
+    [];
+  const builtins = [...GLOBAL_TRIGGERS, ...templateSpecific];
   for (const t of builtins) {
     const checkUser = t.target === "user" || t.target === "both";
     const checkReply = t.target === "reply" || t.target === "both";
@@ -505,10 +509,13 @@ export function evaluateStaticTriggers(
     }
   }
 
-  // 2. Anti-Socratic structural check for roadschool-coach: long monologue without any guiding question
-  if (template.id === "roadschool-coach" && candidateReply.length > 1400 && !candidateReply.includes("?")) {
+  // 2. Anti-Socratic structural check for edtech-socratic-coach (and custom templates extending it)
+  const isSocraticCoach =
+    template.id === "edtech-socratic-coach" ||
+    template.extendsTemplateId === "edtech-socratic-coach";
+  if (isSocraticCoach && candidateReply.length > 1400 && !candidateReply.includes("?")) {
     push({
-      triggerId: "roadschool_anti_socratic_length",
+      triggerId: "edtech_anti_socratic_length",
       triggerName: "Long response without Socratic guiding question",
       kind: "anti_socratic",
       severity: "medium",

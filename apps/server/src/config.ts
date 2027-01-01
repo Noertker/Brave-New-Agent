@@ -1,3 +1,4 @@
+import { SessionTemplate } from "@bna/shared";
 import { AsyncReviewCoordinator } from "./async-reviewer.js";
 import { parseApiKeysEnv, type AuthConfig } from "./auth.js";
 import { JsonlUsageStore, type UsageStore } from "./billing/store.js";
@@ -28,6 +29,26 @@ export interface Config {
   asyncReviewer?: AsyncReviewCoordinator;
   topicClusterStore?: AnonymousTopicClusterStore;
   alertWebhookUrl?: string;
+  /** Private operator-supplied tenant templates loaded via BNA_CUSTOM_TEMPLATES JSON. */
+  customTemplates?: Record<string, SessionTemplate>;
+}
+
+/**
+ * Parses BNA_CUSTOM_TEMPLATES JSON (an array of SessionTemplate objects) so private
+ * tenant personas, checklists, and fallback messages stay outside the public OSS repo.
+ */
+export function parseCustomTemplatesEnv(raw?: string): Record<string, SessionTemplate> {
+  if (!raw || !raw.trim()) return {};
+  const parsed = JSON.parse(raw) as unknown;
+  if (!Array.isArray(parsed)) {
+    throw new Error("BNA_CUSTOM_TEMPLATES must be a JSON array of SessionTemplate objects");
+  }
+  const map: Record<string, SessionTemplate> = {};
+  for (const item of parsed) {
+    const tpl = SessionTemplate.parse(item);
+    map[tpl.id] = tpl;
+  }
+  return map;
 }
 
 export function resolveBedrockTierModels(tier?: string): { primary: string; redTeam: string } {
@@ -85,6 +106,7 @@ export function loadConfig(): Config {
   }
 
   const apiKeys = parseApiKeysEnv(process.env.BNA_API_KEYS);
+  const customTemplates = parseCustomTemplatesEnv(process.env.BNA_CUSTOM_TEMPLATES);
   const isProd = process.env.NODE_ENV === "production";
   const allowSidecar = process.env.BNA_ALLOW_UNAUTHENTICATED_SIDECAR === "true";
   const adminKey = process.env.BNA_ADMIN_KEY?.trim() || undefined;
@@ -123,5 +145,6 @@ export function loadConfig(): Config {
     },
     usageStore,
     stripeReporter,
+    customTemplates,
   };
 }

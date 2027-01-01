@@ -21,14 +21,14 @@ Brave New Agent (BNA) is engineered around **verifiable Trust & Safety** rather 
 | :--- | :--- |
 | **LLM01: Prompt Injection** | Visitor input is explicitly isolated as untrusted data; global prompt-injection static triggers (`global_prompt_injection`) force synchronous Security Team review; deterministic URL allowlists and canary filters catch injection compliance even if the Primary model is tricked. |
 | **LLM02: Sensitive Information Disclosure** | Deterministic `<1 ms` guardrails block leaked API keys/tokens (`sk-ant-*`, `AKIA*`, `Bearer`), cross-tenant canaries (`forbiddenPatterns`), and PII echoes (SSNs, Luhn-validated payment cards, GPS coordinates) before output leaves the server. Zero chat persistence eliminates transcript breach exposure. |
-| **LLM06: Excessive Agency** | BNA templates explicitly prohibit claiming account, billing, refund, or appointment mutations; Security Team audits and blocks unauthorized commitments (`voc-saas`, `voc-ecommerce`, `voc-local`). |
+| **LLM06: Excessive Agency** | BNA templates explicitly prohibit claiming account, billing, refund, or appointment mutations; Security Team audits and blocks unauthorized commitments (`saas-support`, `ecommerce-support`, `local-front-desk`). |
 | **LLM09: Misinformation / Hallucination** | Primary responses are grounded in customer-approved excerpts, capability facts, and allowlisted URLs; Tier 1 Titan V2 embedding scope checks (`replyScopeScore`) and Tier 2 Security Team reviews catch ungrounded claims and invented links before delivery. |
 
 ---
 
 ## 3. Child Safety & EdTech Readiness (COPPA-Aligned Design)
 
-Built specifically for deployments like **Roadschool Atlas (`roadschool-coach`)**:
+Built specifically for K-12 & family learning deployments (`edtech-socratic-coach` and custom templates extending it):
 * **Zero Student Identifiers & Zero Stored Chat Logs:** BNA never receives student names, emails, or account IDs — only an opaque random `chatSessionId`.
 * **Immediate Critical Safety Termination (`$0` LLM latency):** Distress, self-harm, or unsafe-contact triggers fire *before* Primary inference, immediately returning a calm parent-handoff message (`ESCALATE`, `shouldTerminate: true`) and a sanitized alert to the parent-facing host application.
 * **Anti-Socratic & Scope Guardrails:** Custom triggers + separate `userScopeScore` / `replyScopeScore` tracking keep coaching Socratic and scoped strictly to approved curriculum/projects, while delayed async multi-turn review catches gradual off-topic steering across turns.

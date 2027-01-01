@@ -16,13 +16,14 @@ export default $config({
   async run() {
     const identity = await aws.getCallerIdentity({});
     const accountId = identity.accountId;
-    const imageTag = process.env.BNA_IMAGE_TAG ?? "v10";
+    const imageTag = process.env.BNA_IMAGE_TAG ?? "v11";
     const modelTier = process.env.BNA_MODEL_TIER ?? "testing";
 
     // Managed secrets (set via `pnpm exec sst secret set <Name> <Value> --stage prod`)
     const bnaApiKeys = new sst.Secret("BnaApiKeys");
     const bnaAdminKey = new sst.Secret("BnaAdminKey");
     const stripeSecretKey = new sst.Secret("StripeSecretKey", "");
+    const bnaCustomTemplates = new sst.Secret("BnaCustomTemplates", "[]");
 
     // Public-subnet VPC (NAT disabled by default = $0 NAT Gateway cost)
     const vpc = new sst.aws.Vpc("BnaVpc");
@@ -48,6 +49,7 @@ export default $config({
         BNA_API_KEYS: bnaApiKeys.value,
         BNA_ADMIN_KEY: bnaAdminKey.value,
         STRIPE_SECRET_KEY: stripeSecretKey.value,
+        BNA_CUSTOM_TEMPLATES: bnaCustomTemplates.value,
       },
       permissions: [
         {

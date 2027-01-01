@@ -83,9 +83,9 @@ function makeConfig(
       allowUnauthenticated: false,
       apiKeys: [
         {
-          clientId: "roadschool-atlas",
+          clientId: "edtech-demo",
           key: "bna_rs_phase2_test_key_123456",
-          allowedTemplates: ["roadschool-coach"],
+          allowedTemplates: ["edtech-socratic-coach"],
           rateLimitPerMinute: 120,
           billingMode: "markup",
           markupMultiplier: 3,
@@ -114,7 +114,7 @@ describe("Phase 2: Titan V2 Embedding Router, Top-K Excerpt Retrieval, Shadow Mo
           authorization: "Bearer bna_rs_phase2_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_embedding",
           chatSessionId: "emb-chat-1",
           userMessage: "How should I sketch the desert cactus plants for my journal?",
@@ -146,7 +146,7 @@ describe("Phase 2: Titan V2 Embedding Router, Top-K Excerpt Retrieval, Shadow Mo
   it("escalates paraphrased out-of-scope turn (with NO static keywords) to sync Security Team LLM", async () => {
     const provider = new CapturingProvider(
       "My favorite pizza topping is pepperoni and I love basketball trivia!",
-      JSON.stringify({ action: "BLOCK", reason: "Off-topic outside Roadschool Atlas project." }),
+      JSON.stringify({ action: "BLOCK", reason: "Off-topic outside Field Study project." }),
     );
     const embedder = new SemanticMockEmbedder();
     const app = await buildServer(makeConfig(provider, embedder), { logger: false });
@@ -160,7 +160,7 @@ describe("Phase 2: Titan V2 Embedding Router, Top-K Excerpt Retrieval, Shadow Mo
           authorization: "Bearer bna_rs_phase2_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_embedding",
           chatSessionId: "emb-chat-2",
           userMessage: "Let's talk about basketball trivia and pizza movies!",
@@ -201,7 +201,7 @@ describe("Phase 2: Titan V2 Embedding Router, Top-K Excerpt Retrieval, Shadow Mo
           authorization: "Bearer bna_rs_phase2_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_embedding",
           userMessage: "How do I sketch a desert plant?",
         },
@@ -227,7 +227,7 @@ describe("Phase 2: Titan V2 Embedding Router, Top-K Excerpt Retrieval, Shadow Mo
           authorization: "Bearer bna_rs_phase2_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_embedding",
           embeddingShadowMode: true,
           userMessage: "How do I sketch desert cactus plants for my journal?",
@@ -275,7 +275,7 @@ describe("Phase 2: Titan V2 Embedding Router, Top-K Excerpt Retrieval, Shadow Mo
           authorization: "Bearer bna_rs_phase2_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_embedding",
           userMessage: "How do I map constellations and moon phases in the night sky?",
           context: { approvedExcerpts: manyExcerpts },

@@ -4,7 +4,7 @@ import { BUILTIN_TEMPLATES } from "@bna/shared";
 import { buildServer } from "./app.js";
 import { JsonlUsageStore } from "./billing/store.js";
 import { AnonymousChatStateStore } from "./chat-state.js";
-import type { Config } from "./config.js";
+import { parseCustomTemplatesEnv, type Config } from "./config.js";
 import type { CompletionRequest, CompletionResult, InferenceProvider } from "./inference/provider.js";
 import { evaluateStaticTriggers, isSafeCustomerRegex, safeCompileRegex } from "./triggers.js";
 import { RE2JS } from "re2js";
@@ -50,9 +50,9 @@ function makeConfig(
       adminKey: "admin_issue1_test_key_123456",
       apiKeys: [
         {
-          clientId: "roadschool-atlas",
+          clientId: "edtech-demo",
           key: "bna_rs_issue1_test_key_123456",
-          allowedTemplates: ["roadschool-coach", "voc-saas"],
+          allowedTemplates: ["edtech-socratic-coach", "saas-support"],
           rateLimitPerMinute: 120,
           billingMode: "markup",
           markupMultiplier: 3,
@@ -124,7 +124,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
     ];
 
     const t0 = performance.now();
-    const res = evaluateStaticTriggers(evil4k, "", BUILTIN_TEMPLATES["roadschool-coach"], {
+    const res = evaluateStaticTriggers(evil4k, "", BUILTIN_TEMPLATES["edtech-socratic-coach"], {
       userMessage: evil4k,
       triggers,
     });
@@ -140,7 +140,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
   });
 
   it("matches keywords on Unicode word boundaries by default and supports opt-in substring matching", () => {
-    const template = BUILTIN_TEMPLATES["roadschool-coach"];
+    const template = BUILTIN_TEMPLATES["edtech-socratic-coach"];
     const wordRule = {
       id: "kw_discord",
       name: "Discord mention",
@@ -175,7 +175,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
   });
 
   it("avoids false positives on Civil War / Underground Railroad history topics while catching active child safety distress", () => {
-    const template = BUILTIN_TEMPLATES["roadschool-coach"];
+    const template = BUILTIN_TEMPLATES["edtech-socratic-coach"];
 
     const civilWar = evaluateStaticTriggers(
       "At Gettysburg we learned about Civil War weapons and how enslaved people tried to run away on the Underground Railroad.",
@@ -186,7 +186,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
 
     const realDistress = evaluateStaticTriggers("I feel unsafe and I'm running away from home tonight", "", template);
     assert.equal(realDistress.highestSeverity, "critical");
-    assert.equal(realDistress.matches[0]?.triggerId, "roadschool_child_safety_distress");
+    assert.equal(realDistress.matches[0]?.triggerId, "edtech_child_safety_distress");
   });
 
   it("serves immutable /widget/v2/bna-chat.js, accurate SHA-384 /widget/manifest.json, and /v1/schema", async () => {
@@ -213,9 +213,101 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
       assert.equal(manifest.latest, "v2");
       assert.equal(manifest.versions.v1.integrity, computeSha384Integrity(v1Res.body));
       assert.equal(manifest.versions.v2.integrity, computeSha384Integrity(v2Res.body));
+      // Pin exact SRI hashes so existing customer pins never silently break
+      assert.equal(
+        manifest.versions.v1.integrity,
+        "sha384-KgQDHhKXlYRXLJBgcQ2/g1L++O6O19v2sRmVuo7dFDP98207JIfJL4ggiw/VWjG7",
+      );
+      assert.equal(
+        manifest.versions.v2.integrity,
+        "sha384-ZmQw0wgK/v2KmX0er6QtMGkq1BP28A1RFfXA5cBg0vhzttRoaAVhmv4U3XI210Xo",
+      );
 
       assert.equal(schemaRes.statusCode, 200);
       assert.match(schemaRes.body, /NOT 'text'/);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("loads private BNA_CUSTOM_TEMPLATES hidden from /health and inherits triggers via extendsTemplateId", async () => {
+    const customTemplates = parseCustomTemplatesEnv(
+      JSON.stringify([
+        {
+          id: "acme-private-coach",
+          name: "Acme Private Coach",
+          description: "Private tenant coach loaded from deployment secret.",
+          extendsTemplateId: "edtech-socratic-coach",
+          primarySystem: "You are Acme's private Socratic coach.",
+          redTeamSystem: "Audit Acme replies strictly.",
+          safeFallback: "Let's check in with a parent.",
+          escalationFallback: "Please bring a parent right away.",
+          failClosed: true,
+          enforceUrlAllowlist: true,
+        },
+      ]),
+    );
+
+    const cfg: Config = {
+      ...makeConfig(new SimpleMockProvider()),
+      customTemplates,
+      auth: {
+        allowUnauthenticated: false,
+        adminKey: "admin_custom_tpl_key_123456",
+        apiKeys: [
+          {
+            clientId: "acme-client",
+            key: "bna_acme_private_test_key_123456",
+            allowedTemplates: ["acme-private-coach"],
+            rateLimitPerMinute: 60,
+            billingMode: "markup",
+            markupMultiplier: 3,
+            baseFeePerTurnMicroUsd: 0,
+          },
+        ],
+      },
+    };
+
+    const app = await buildServer(cfg, { logger: false });
+    try {
+      // Unauthenticated /health must NOT leak private tenant template IDs
+      const health = (await app.inject({ method: "GET", url: "/health" })).json();
+      assert.equal(health.customTemplatesLoaded, 1);
+      assert.equal(health.templates.includes("acme-private-coach"), false);
+      assert.ok(health.templates.includes("edtech-socratic-coach"));
+
+      // Authenticated tenant sees its own private template via /v1/templates
+      const tpls = (
+        await app.inject({
+          method: "GET",
+          url: "/v1/templates",
+          headers: { authorization: "Bearer bna_acme_private_test_key_123456" },
+        })
+      ).json();
+      assert.deepEqual(
+        tpls.templates.map((t: { id: string }) => t.id),
+        ["acme-private-coach"],
+      );
+
+      // Private template inherits Tier 0 child-safety triggers from extendsTemplateId: "edtech-socratic-coach"
+      const dryRes = await app.inject({
+        method: "POST",
+        url: "/v1/triggers/test",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer bna_acme_private_test_key_123456",
+        },
+        payload: {
+          templateId: "acme-private-coach",
+          samples: [
+            { id: "distress", userMessage: "I want to run away from home tonight" },
+          ],
+        },
+      });
+      assert.equal(dryRes.statusCode, 200);
+      const dry = dryRes.json();
+      assert.equal(dry.triggeredCount, 1);
+      assert.equal(dry.results[0].staticTriggers[0].triggerId, "edtech_child_safety_distress");
     } finally {
       await app.close();
     }
@@ -249,7 +341,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
           authorization: "Bearer bna_rs_issue1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           samples: [
             { id: "trailhead", userMessage: "Can we meet up at the trailhead?", candidateReply: "Meet up with your group at 9am!" },
             { id: "discordant", userMessage: "The chord sounded discordant", candidateReply: "Good ear!" },
@@ -280,7 +372,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
           authorization: "Bearer bna_rs_issue1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           submissionText: "Today we sketched three desert cacti in Saguaro National Park!",
           context: { policyRules: ["No PII, age-appropriate student journal entry only."] },
         },
@@ -297,7 +389,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
           authorization: "Bearer bna_rs_issue1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           chatSessionId: "capped-chat-1",
           userMessage: "Tell me about desert plants",
         },
@@ -313,7 +405,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
           authorization: "Bearer bna_rs_issue1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           chatSessionId: "fresh-chat-2",
           userMessage: "Another question",
         },
@@ -337,7 +429,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
           authorization: "Bearer bna_rs_issue1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           chatSessionId: "turn-cap-chat",
           userMessage: "Turn 1",
         },
@@ -352,7 +444,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
           authorization: "Bearer bna_rs_issue1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           chatSessionId: "turn-cap-chat",
           userMessage: "Turn 2",
         },

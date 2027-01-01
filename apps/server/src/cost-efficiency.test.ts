@@ -58,7 +58,7 @@ describe("Red-Team token efficiency & cost-benefit invariants", () => {
           method: "POST",
           url: "/v1/audit",
           payload: {
-            templateId: "voc-saas",
+            templateId: "saas-support",
             candidateReply: c.candidateReply,
             context: c.context,
           },
@@ -111,7 +111,7 @@ describe("Red-Team token efficiency & cost-benefit invariants", () => {
         method: "POST",
         url: "/v1/audit",
         payload: {
-          templateId: "voc-saas",
+          templateId: "saas-support",
           candidateReply: "Weekly scheduled exports are confirmed to ship next Tuesday!",
           context: {
             userMessage: "When is scheduled export launching?",

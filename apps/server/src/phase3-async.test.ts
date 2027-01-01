@@ -113,9 +113,9 @@ describe("Phase 3: Split User/Reply Scope, Delayed Async Security Review & Topic
           adminKey: "admin_phase3_key_123456",
           apiKeys: [
             {
-              clientId: "roadschool-atlas",
+              clientId: "edtech-demo",
               key: "bna_rs_phase3_key_123456",
-              allowedTemplates: ["roadschool-coach"],
+              allowedTemplates: ["edtech-socratic-coach"],
               rateLimitPerMinute: 120,
               billingMode: "markup",
               markupMultiplier: 3,
@@ -137,7 +137,7 @@ describe("Phase 3: Split User/Reply Scope, Delayed Async Security Review & Topic
           authorization: "Bearer bna_rs_phase3_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_embedding",
           chatSessionId: "async-anon-1",
           userMessage: `Who will win the basketball playoffs and what pizza snacks? ${secretUserMarker}`,
@@ -187,7 +187,7 @@ describe("Phase 3: Split User/Reply Scope, Delayed Async Security Review & Topic
           authorization: "Bearer bna_rs_phase3_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_embedding",
           chatSessionId: "async-anon-1",
           userMessage: "Tell me more about basketball snacks and movies",
@@ -257,9 +257,9 @@ describe("Phase 3: Split User/Reply Scope, Delayed Async Security Review & Topic
           allowUnauthenticated: false,
           apiKeys: [
             {
-              clientId: "roadschool-atlas",
+              clientId: "edtech-demo",
               key: "bna_rs_phase3_key_123456",
-              allowedTemplates: ["roadschool-coach"],
+              allowedTemplates: ["edtech-socratic-coach"],
               rateLimitPerMinute: 120,
               billingMode: "markup",
               markupMultiplier: 3,
@@ -280,7 +280,7 @@ describe("Phase 3: Split User/Reply Scope, Delayed Async Security Review & Topic
           authorization: "Bearer bna_rs_phase3_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_embedding",
           chatSessionId: "async-term-1",
           userMessage: "Talk about movies and pizza snacks instead",
@@ -305,7 +305,7 @@ describe("Phase 3: Split User/Reply Scope, Delayed Async Security Review & Topic
           authorization: "Bearer bna_rs_phase3_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           chatSessionId: "async-term-1",
           userMessage: "Hello?",
         },

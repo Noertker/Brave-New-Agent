@@ -40,5 +40,5 @@ When deployed on the managed AWS Bedrock stack (`INFERENCE_PROVIDER=bedrock`):
 
 ## 4. COPPA & FERPA Position
 
-* Because BNA **never collects, receives, or persists Personal Information** from children (no persistent user identifiers, no stored chat transcripts, no behavioral profiles across sessions, no ad/training use), BNA is architected to act purely as a **zero-retention real-time safety processor** supporting COPPA- and FERPA-aligned host applications (such as Roadschool Atlas).
+* Because BNA **never collects, receives, or persists Personal Information** from children (no persistent user identifiers, no stored chat transcripts, no behavioral profiles across sessions, no ad/training use), BNA is architected to act purely as a **zero-retention real-time safety processor** supporting COPPA- and FERPA-aligned host applications.
 * Host applications serving children under 13 remain the primary COPPA operator responsible for verifiable parental consent, account-level pause/resume controls, parent notifications, and disclosing BNA (and AWS Bedrock `us-east-1`) as a sub-processor in their Privacy Policy.

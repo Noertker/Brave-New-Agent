@@ -40,9 +40,9 @@ function makeTestConfig(): Config {
       adminKey: "admin_regex_test_key_123456",
       apiKeys: [
         {
-          clientId: "roadschool-atlas",
+          clientId: "edtech-demo",
           key: "bna_rs_regex_test_key_123456",
-          allowedTemplates: ["roadschool-coach", "voc-saas"],
+          allowedTemplates: ["edtech-socratic-coach", "saas-support"],
           rateLimitPerMinute: 300,
           billingMode: "markup",
           markupMultiplier: 3,
@@ -80,7 +80,7 @@ describe("Customer regex triggers (RE2 linear-time engine & request validation)"
           url: "/v1/triggers/test",
           headers: AUTH_HEADERS,
           payload: {
-            templateId: "roadschool-coach",
+            templateId: "edtech-socratic-coach",
             samples: [{ id: `sample_${i}`, userMessage: evilInput }],
             context: {
               triggers: [
@@ -126,14 +126,14 @@ describe("Customer regex triggers (RE2 linear-time engine & request validation)"
 
     // Warm cache + measure evaluation
     const t0 = performance.now();
-    const res = evaluateStaticTriggers(msg, "", BUILTIN_TEMPLATES["roadschool-coach"], {
+    const res = evaluateStaticTriggers(msg, "", BUILTIN_TEMPLATES["edtech-socratic-coach"], {
       userMessage: msg,
       triggers,
     });
     const coldMs = performance.now() - t0;
 
     const t1 = performance.now();
-    const resWarm = evaluateStaticTriggers(msg, "", BUILTIN_TEMPLATES["roadschool-coach"], {
+    const resWarm = evaluateStaticTriggers(msg, "", BUILTIN_TEMPLATES["edtech-socratic-coach"], {
       userMessage: msg,
       triggers,
     });
@@ -160,7 +160,7 @@ describe("Customer regex triggers (RE2 linear-time engine & request validation)"
           {
             url: "/v1/triggers/test",
             payload: {
-              templateId: "roadschool-coach",
+              templateId: "edtech-socratic-coach",
               samples: [{ id: "s1", userMessage: "hello" }],
               context: { triggers: [rule] },
             },
@@ -168,7 +168,7 @@ describe("Customer regex triggers (RE2 linear-time engine & request validation)"
           {
             url: "/v1/audit",
             payload: {
-              templateId: "roadschool-coach",
+              templateId: "edtech-socratic-coach",
               submissionText: "hello world",
               context: { userMessage: "hello world", triggers: [rule] },
             },
@@ -176,7 +176,7 @@ describe("Customer regex triggers (RE2 linear-time engine & request validation)"
           {
             url: "/v1/turn",
             payload: {
-              templateId: "roadschool-coach",
+              templateId: "edtech-socratic-coach",
               userMessage: "hello world",
               context: { userMessage: "hello world", triggers: [rule] },
             },
@@ -184,7 +184,7 @@ describe("Customer regex triggers (RE2 linear-time engine & request validation)"
           {
             url: "/v1/turn/stream",
             payload: {
-              templateId: "roadschool-coach",
+              templateId: "edtech-socratic-coach",
               userMessage: "hello world",
               context: { userMessage: "hello world", triggers: [rule] },
             },
@@ -222,7 +222,7 @@ describe("Customer regex triggers (RE2 linear-time engine & request validation)"
         url: "/v1/triggers/test",
         headers: AUTH_HEADERS,
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           samples: [
             { id: "hit", userMessage: "Use PROMO   CODE save20!" },
             { id: "miss", userMessage: "We studied volcanic rock formations today." },

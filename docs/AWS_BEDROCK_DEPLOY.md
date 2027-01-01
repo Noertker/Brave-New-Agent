@@ -55,7 +55,7 @@ BNA_IMAGE_TAG=v2 pnpm exec sst deploy --stage prod
 
 ## 4. Connect Your Apps & Dogfood Stripe Billing
 
-1. **Roadschool Atlas (Vercel):** Set `BNA_SERVER_URL=https://<cloudfront-url>` and `BNA_API_KEY=<roadschool-key>`.
+1. **Client App (Vercel / Next.js / Server Proxy):** Set `BNA_BASE_URL=https://<cloudfront-url>` and `BNA_API_KEY=<scoped-client-key>`.
 2. **VOC (Stage 1 — Hosted API):** Set `BNA_SERVER_URL=https://<cloudfront-url>` and `BNA_API_KEY=<voc-key>`.
 3. **Cost Dashboard:** Open `https://<cloudfront-url>/dashboard` and enter `BNA_ADMIN_KEY` to inspect per-project Bedrock COGS, billable revenue, interactive pricing simulations, and CSV billing exports.
 4. **Stripe Billing Meters + Internal Coupons:**

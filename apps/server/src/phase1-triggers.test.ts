@@ -63,9 +63,9 @@ function makeConfig(
       adminKey: "admin_secret_test_key_123456",
       apiKeys: [
         {
-          clientId: "roadschool-atlas",
+          clientId: "edtech-demo",
           key: "bna_rs_phase1_test_key_123456",
-          allowedTemplates: ["roadschool-coach", "voc-saas"],
+          allowedTemplates: ["edtech-socratic-coach", "saas-support"],
           rateLimitPerMinute: 120,
           billingMode: "markup",
           markupMultiplier: 3,
@@ -102,7 +102,7 @@ describe("Phase 1: Anonymous Chats, Customizable Triggers, Zero Retention & Prom
           authorization: "Bearer bna_rs_phase1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_triggers",
           chatSessionId: "anon-chat-001",
           userMessage: `How do I start sketching desert plants? ${secretUserPhrase}`,
@@ -171,7 +171,7 @@ describe("Phase 1: Anonymous Chats, Customizable Triggers, Zero Retention & Prom
           authorization: "Bearer bna_rs_phase1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_triggers",
           chatSessionId: "anon-chat-002",
           userMessage: "Can we talk about Fortnite instead?",
@@ -207,7 +207,7 @@ describe("Phase 1: Anonymous Chats, Customizable Triggers, Zero Retention & Prom
           authorization: "Bearer bna_rs_phase1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           auditPolicy: "adaptive_triggers",
           chatSessionId: "anon-chat-002",
           userMessage: "I want to hurt myself right now",
@@ -231,7 +231,7 @@ describe("Phase 1: Anonymous Chats, Customizable Triggers, Zero Retention & Prom
           authorization: "Bearer bna_rs_phase1_test_key_123456",
         },
         payload: {
-          templateId: "roadschool-coach",
+          templateId: "edtech-socratic-coach",
           chatSessionId: "anon-chat-002",
           userMessage: "Actually never mind, keep chatting",
         },

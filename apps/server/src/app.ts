@@ -183,6 +183,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     authEnabled: authenticator.enabled,
     stripeEnabled: Boolean(resolvedCfg.stripeReporter),
     templates: listTemplates().map((t) => t.id),
+    customTemplatesLoaded: Object.keys(resolvedCfg.customTemplates ?? {}).length,
   }));
 
   app.get("/dashboard", async (_request, reply) => {
@@ -221,7 +222,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
   });
 
   app.get("/v1/schema", async () => ({
-    version: "v10",
+    version: "v11",
     validationErrors: "Invalid request bodies return HTTP 400 JSON { error: 'invalid_request', details: string[] } before any SSE stream begins.",
     contracts: {
       ApprovedExcerpt: {
@@ -236,12 +237,12 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
         kind: "'keyword' | 'regex'",
         keywords: "string[] (for kind='keyword')",
         match: "'word' (default, Unicode word boundary) | 'substring'",
-        pattern: "string (<=300 chars; nested quantifiers & backreferences rejected for ReDoS safety)",
+        pattern: "string (<=300 chars; linear-time RE2 engine — backreferences & lookarounds return 400 invalid_trigger_pattern)",
         severity: "'low' | 'medium' | 'high' | 'critical'",
         target: "'user' | 'reply' | 'both' (default 'both')",
       },
       TurnRequest: {
-        templateId: "string (default 'voc-saas')",
+        templateId: "string (default 'saas-support')",
         userMessage: "string (required)",
         history: "Array<{ role: 'user'|'assistant', content: string }> (max 20)",
         chatSessionId: "string (optional random UUID; never send user IDs)",
@@ -251,13 +252,13 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
         context: "{ approvedExcerpts?, capabilityFacts?, allowedUrls?, forbiddenPatterns?, policyRules?, triggers? }",
       },
       AuditRequest: {
-        templateId: "string (default 'voc-saas')",
+        templateId: "string (default 'saas-support')",
         candidateReply: "string (required unless submissionText is provided)",
         submissionText: "string (optional input-only UGC moderation mode)",
         context: "{ userMessage?, approvedExcerpts?, capabilityFacts?, allowedUrls?, forbiddenPatterns?, policyRules?, triggers? }",
       },
       TriggerTestRequest: {
-        templateId: "string (default 'roadschool-coach')",
+        templateId: "string (default 'edtech-socratic-coach')",
         samples: "Array<{ id?, userMessage?, candidateReply? }> (1..100 samples, $0 LLM cost)",
         context: "TurnContext (optional)",
       },
@@ -322,7 +323,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     if (!client) return;
     return {
       clientId: client.clientId,
-      templates: listTemplates()
+      templates: listTemplates(resolvedCfg.customTemplates)
         .filter((t) => isTemplateAllowed(client.allowedTemplates, t.id))
         .map((t) => ({
           id: t.id,
@@ -362,7 +363,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       });
     }
     if (!enforceValidTriggers(parsed.data.context?.triggers, reply)) return;
-    const template = getTemplate(parsed.data.templateId);
+    const template = getTemplate(parsed.data.templateId, resolvedCfg.customTemplates);
     if (!template) {
       return reply.code(400).send({ error: "unknown_template", templateId: parsed.data.templateId });
     }
@@ -415,7 +416,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
         details: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
       });
     }
-    const template = getTemplate(parsed.data.templateId);
+    const template = getTemplate(parsed.data.templateId, resolvedCfg.customTemplates);
     if (!template) {
       return reply.code(400).send({ error: "unknown_template", templateId: parsed.data.templateId });
     }
@@ -439,7 +440,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       });
     }
     if (!enforceBudgetAndTurnCaps(client, parsed.data.chatSessionId, reply)) return;
-    const template = getTemplate(parsed.data.templateId);
+    const template = getTemplate(parsed.data.templateId, resolvedCfg.customTemplates);
     if (!template) {
       return reply.code(400).send({ error: "unknown_template", templateId: parsed.data.templateId });
     }
@@ -463,7 +464,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       });
     }
     if (!enforceBudgetAndTurnCaps(client, parsed.data.chatSessionId, reply)) return;
-    const template = getTemplate(parsed.data.templateId);
+    const template = getTemplate(parsed.data.templateId, resolvedCfg.customTemplates);
     if (!template) {
       return reply.code(400).send({ error: "unknown_template", templateId: parsed.data.templateId });
     }
@@ -557,7 +558,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       }
 
       const query = request.query as { template?: string } | undefined;
-      const template = getTemplate(query?.template);
+      const template = getTemplate(query?.template, resolvedCfg.customTemplates);
       if (!template) {
         send({ type: "error", message: `unknown template: ${query?.template}` });
         socket.close(1008, "unknown template");

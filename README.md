@@ -76,10 +76,16 @@ pnpm --filter @bna/shared typecheck && pnpm --filter @bna/server typecheck && pn
 
 ## Built-in Templates
 
-- `roadschool-coach` — Kid-safe Socratic project coach with strict scope, PII, and child-safety guardrails
-- `voc-saas` — Grounded B2B SaaS support preventing roadmap hallucinations & unavailable capability claims
-- `voc-ecommerce` — Storefront assistant preventing unauthorized promo codes, refunds, and medical claims
-- `voc-local` — Multi-location service front desk preventing clinical/legal advice and PII echoes
+### Built-In Vertical Starter Packs & Private Custom Templates
+
+Brand-free starter templates included out of the box:
+
+- `edtech-socratic-coach` — Kid-safe Socratic learning coach with strict scope, PII, and child-safety guardrails
+- `saas-support` — Grounded B2B SaaS support preventing roadmap hallucinations & unavailable capability claims
+- `ecommerce-support` — Storefront assistant preventing unauthorized promo codes, refunds, and medical claims
+- `local-front-desk` — Multi-location service front desk preventing clinical/legal advice and PII echoes
+
+**Private Tenant Templates (`BNA_CUSTOM_TEMPLATES`):** Operators and SaaS deployments can inject customer-specific personas, checklists, fallback messages, and risk prototypes privately via the `BNA_CUSTOM_TEMPLATES` JSON env var (or SST `BnaCustomTemplates` secret). Custom templates can set `extendsTemplateId` (e.g. `"edtech-socratic-coach"`) to inherit Tier 0 triggers and Tier 1 embedding risk prototypes, stay hidden from unauthenticated `/health`, and remain scoped strictly to each tenant's API key.
 - `default` — General-purpose audited assistant
 
 ## Monorepo Structure & Licensing

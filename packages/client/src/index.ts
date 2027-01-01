@@ -57,7 +57,7 @@ export async function streamBnaTurn(opts: StreamTurnOptions): Promise<StreamTurn
     headers,
     signal: opts.signal,
     body: JSON.stringify({
-      templateId: opts.templateId ?? "roadschool-coach",
+      templateId: opts.templateId ?? "edtech-socratic-coach",
       userMessage: opts.userMessage,
       history: opts.history,
       context: opts.context,
