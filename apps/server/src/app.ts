@@ -239,8 +239,8 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     raw.flushHeaders?.();
 
     let closed = false;
-    request.raw.on("close", () => {
-      closed = true;
+    raw.on("close", () => {
+      if (!raw.writableEnded) closed = true;
     });
 
     const writeSse = (event: string, payload: unknown) => {

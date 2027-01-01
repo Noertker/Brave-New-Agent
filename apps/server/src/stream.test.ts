@@ -30,7 +30,9 @@ class MockStreamProvider implements InferenceProvider {
     req: CompletionRequest,
     onProgress?: (progress: StreamProgress) => void,
   ): Promise<CompletionResult> {
+    await new Promise((r) => setTimeout(r, 10));
     onProgress?.({ chunkCount: 1, charCount: Math.floor(this.primaryReply.length / 2) });
+    await new Promise((r) => setTimeout(r, 10));
     onProgress?.({ chunkCount: 2, charCount: this.primaryReply.length });
     return this.complete(req);
   }
