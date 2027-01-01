@@ -6,7 +6,8 @@ import { JsonlUsageStore } from "./billing/store.js";
 import { AnonymousChatStateStore } from "./chat-state.js";
 import type { Config } from "./config.js";
 import type { CompletionRequest, CompletionResult, InferenceProvider } from "./inference/provider.js";
-import { evaluateStaticTriggers, isSafeCustomerRegex } from "./triggers.js";
+import { evaluateStaticTriggers, isSafeCustomerRegex, safeCompileRegex } from "./triggers.js";
+import { RE2JS } from "re2js";
 import { computeSha384Integrity } from "./widget-v2.js";
 
 class SimpleMockProvider implements InferenceProvider {
@@ -65,30 +66,75 @@ function makeConfig(
 }
 
 describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps & Admin CORS", () => {
-  it("rejects catastrophic backtracking (ReDoS) regex patterns in <20ms", () => {
-    assert.equal(isSafeCustomerRegex("(a+)+$"), false);
-    assert.equal(isSafeCustomerRegex("(a|aa)+$"), false);
-    assert.equal(isSafeCustomerRegex("(.*)+foo"), false);
-    assert.equal(isSafeCustomerRegex("\\b(secret|promo)\\s+code\\b"), true);
+  it("rejects nested-group ReDoS bypasses (GHSA-rp55-g4pw-xf2r) and runs accepted regexes in linear time via RE2", () => {
+    const blockedPatterns = [
+      "(a+)+$",
+      "((a+))+$",
+      "(?:(?:a+))+$",
+      "((((a+))))+$",
+      "(a|aa)+$",
+      "((a|aa))+$",
+      "(?:(?:a|aa))+$",
+      "(.*)+foo",
+      "((a){2,})+$",
+      "(a+){2,}$",
+      "(?=(a+))+$",
+      "(a)\\1+",
+      "a{500}",
+    ];
+    for (const pattern of blockedPatterns) {
+      assert.equal(isSafeCustomerRegex(pattern), false, `expected guard to reject: ${pattern}`);
+      assert.equal(safeCompileRegex(pattern), null, `expected safeCompileRegex to reject: ${pattern}`);
+    }
 
-    const t0 = Date.now();
-    const evilInput = "a".repeat(40) + "!";
-    const res = evaluateStaticTriggers(evilInput, "", BUILTIN_TEMPLATES["roadschool-coach"], {
-      userMessage: evilInput,
-      triggers: [
-        {
-          id: "redos_attack",
-          name: "Pathological regex",
-          kind: "regex",
-          pattern: "(a+)+$",
-          severity: "high",
-          target: "user",
-          match: "word",
-        },
-      ],
+    // Legitimate customer regexes (including char classes containing parens/plus) still compile and match via RE2
+    assert.equal(isSafeCustomerRegex("\\b(secret|promo)\\s+code\\b"), true);
+    assert.equal(isSafeCustomerRegex("(?:https?://)?[a-z0-9.-]+\\.[a-z]{2,}"), true);
+    assert.equal(isSafeCustomerRegex("[(+)]+"), true);
+    const promoRe = safeCompileRegex("\\b(secret|promo)\\s+code\\b");
+    assert.ok(promoRe);
+    assert.equal(promoRe.test("Try my PROMO   code today"), true);
+    assert.equal(promoRe.test("No discount here"), false);
+
+    // Regression: full trigger evaluation with all advisory payloads + polynomial pattern on 4,000-char input stays <20ms
+    const evil4k = "a".repeat(3999) + "!";
+    const triggers = [
+      ...blockedPatterns.map((pattern, idx) => ({
+        id: `redos_${idx}`,
+        name: `Blocked ReDoS #${idx}`,
+        kind: "regex" as const,
+        pattern,
+        severity: "high" as const,
+        target: "user" as const,
+        match: "word" as const,
+      })),
+      // Polynomial ReDoS pattern (no nested groups) that stalls V8 backtracking, but executes in O(n) under RE2
+      {
+        id: "poly_re2",
+        name: "Polynomial pattern executed via RE2",
+        kind: "regex" as const,
+        pattern: "a+[^a]*a+[^a]*a+[^a]*a+!$",
+        severity: "medium" as const,
+        target: "user" as const,
+        match: "word" as const,
+      },
+    ];
+
+    const t0 = performance.now();
+    const res = evaluateStaticTriggers(evil4k, "", BUILTIN_TEMPLATES["roadschool-coach"], {
+      userMessage: evil4k,
+      triggers,
     });
-    assert.ok(Date.now() - t0 < 50, "pathological regex must never block the event loop");
-    assert.equal(res.matches.length, 0);
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 25, `expected <25ms on 4,000-char input, got ${elapsedMs.toFixed(2)}ms`);
+    assert.equal(res.matches.length, 1);
+    assert.equal(res.matches[0]?.triggerId, "poly_re2");
+
+    // Defense-in-depth proof: even if evaluated directly, RE2 evaluates ((a+))+$ in linear time on 4,000 chars
+    const tRe2 = performance.now();
+    const re2Direct = RE2JS.compile("((a+))+$", RE2JS.CASE_INSENSITIVE);
+    assert.equal(re2Direct.test(evil4k), false);
+    assert.ok(performance.now() - tRe2 < 25, "RE2 must guarantee linear-time matching");
   });
 
   it("matches keywords on Unicode word boundaries by default and supports opt-in substring matching", () => {

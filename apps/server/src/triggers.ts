@@ -7,6 +7,7 @@ import type {
   TriggerSeverity,
   VerdictAction,
 } from "@bna/shared";
+import { RE2JS } from "re2js";
 
 const SEVERITY_RANK: Record<TriggerSeverity, number> = {
   low: 1,
@@ -129,35 +130,222 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
   ],
 };
 
-/**
- * Rejects regex constructs known to cause catastrophic backtracking (ReDoS):
- * - Nested quantifiers like (a+)+, (a*)*, (a+){2,}, (\w+)+
- * - Backreferences (\1..\9) and lookbehinds/lookaheads with quantifiers
- * - Overlapping alternations under repetition like (a|a)+ or (.*|a)+
- */
-export function isSafeCustomerRegex(pattern: string): boolean {
-  if (!pattern || pattern.length > 300) return false;
-  // Disallow backreferences
-  if (/\\[1-9]/.test(pattern)) return false;
-  // Disallow nested quantifiers: group containing +, *, or {m,n} immediately quantified outside
-  if (/\([^)]*[+*][^)]*\)\s*[+*{]/.test(pattern)) return false;
-  if (/\([^)]*\{\d+,\d*\}[^)]*\)\s*[+*{]/.test(pattern)) return false;
-  // Disallow stacked quantifiers like a++ or a**
-  if (/[+*]\s*[+*{]/.test(pattern)) return false;
-  // Disallow quantified wildcard groups like (.*)+ or (.+)+
-  if (/\([^)]*\.\*[^)]*\)\s*[+*{]/.test(pattern)) return false;
-  // Disallow alternation inside a repeated group (classic overlapping-branch ReDoS)
-  if (/\([^)]*\|[^)]*\)\s*[+*{]/.test(pattern)) return false;
-  return true;
+export interface SafeRegexMatcher {
+  test(input: string): boolean;
 }
 
-export function safeCompileRegex(pattern: string): RegExp | null {
-  if (!isSafeCustomerRegex(pattern)) return null;
-  try {
-    return new RegExp(pattern, "i");
-  } catch {
-    return null;
+const MAX_CUSTOMER_REGEX_LENGTH = 300;
+const MAX_GROUP_NESTING_DEPTH = 8;
+const MAX_QUANTIFIER_BOUND = 100;
+const MAX_RE2_PROGRAM_SIZE = 2000;
+const REGEX_CACHE_LIMIT = 500;
+
+const compiledCustomerRegexCache = new Map<string, SafeRegexMatcher | null>();
+
+interface QuantifierScan {
+  isQuantifier: boolean;
+  isRepeating: boolean;
+  endIndex: number;
+  invalidBound: boolean;
+}
+
+function readQuantifier(pattern: string, start: number): QuantifierScan {
+  if (start >= pattern.length) {
+    return { isQuantifier: false, isRepeating: false, endIndex: start, invalidBound: false };
   }
+  const ch = pattern[start];
+  if (ch === "+" || ch === "*") {
+    const end = pattern[start + 1] === "?" ? start + 2 : start + 1;
+    return { isQuantifier: true, isRepeating: true, endIndex: end, invalidBound: false };
+  }
+  if (ch === "?") {
+    const end = pattern[start + 1] === "?" ? start + 2 : start + 1;
+    return { isQuantifier: true, isRepeating: false, endIndex: end, invalidBound: false };
+  }
+  if (ch === "{") {
+    const slice = pattern.slice(start);
+    const m = /^\{(\d+)(,(\d*))?\}/.exec(slice);
+    if (m) {
+      const min = Number(m[1]);
+      const hasComma = m[2] !== undefined;
+      const maxStr = m[3];
+      const max = maxStr !== undefined && maxStr !== "" ? Number(maxStr) : undefined;
+      const invalidBound =
+        min > MAX_QUANTIFIER_BOUND ||
+        (max !== undefined && (max > MAX_QUANTIFIER_BOUND || max < min));
+      const isRepeating = max !== undefined ? max > 1 : hasComma || min > 1;
+      const afterBrace = start + m[0].length;
+      const end = pattern[afterBrace] === "?" ? afterBrace + 1 : afterBrace;
+      return { isQuantifier: true, isRepeating, endIndex: end, invalidBound };
+    }
+  }
+  return { isQuantifier: false, isRepeating: false, endIndex: start, invalidBound: false };
+}
+
+/**
+ * Balanced-group stack analyzer rejecting ReDoS-prone constructs at ANY nesting depth
+ * (fixes GHSA-rp55-g4pw-xf2r: ((a+))+$, (?:(?:a+))+$, ((a|aa))+$, etc.):
+ * - Arbitrary-depth nested quantifiers and repeated alternations
+ * - Backreferences (\1..\9, \k<name>) and lookarounds ((?=...), (?!...), (?<=...), (?<!...))
+ * - Stacked quantifiers (a++, a+*, a{2,}+) and oversized bounds (>100)
+ *
+ * Defense in depth: even patterns accepted here are compiled and executed with Google RE2
+ * (`re2js`), which guarantees O(n) linear-time matching with zero backtracking.
+ */
+export function isSafeCustomerRegex(pattern: string): boolean {
+  if (!pattern || pattern.length > MAX_CUSTOMER_REGEX_LENGTH) return false;
+
+  const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [
+    { hasQuantifier: false, hasAlternation: false },
+  ];
+  let inCharClass = false;
+  let lastWasQuantifier = false;
+  let i = 0;
+
+  while (i < pattern.length) {
+    const ch = pattern[i];
+
+    if (ch === "\\") {
+      const next = pattern[i + 1];
+      if (next === undefined) return false;
+      if (!inCharClass) {
+        // Reject numbered and named backreferences
+        if (next >= "1" && next <= "9") return false;
+        if (next === "k" && pattern[i + 2] === "<") return false;
+      }
+      lastWasQuantifier = false;
+      i += 2;
+      continue;
+    }
+
+    if (inCharClass) {
+      if (ch === "]") inCharClass = false;
+      i++;
+      continue;
+    }
+
+    if (ch === "[") {
+      inCharClass = true;
+      lastWasQuantifier = false;
+      i++;
+      continue;
+    }
+
+    if (ch === "(") {
+      if (stack.length > MAX_GROUP_NESTING_DEPTH) return false;
+      let advance = 1;
+      if (pattern[i + 1] === "?") {
+        const prefix = pattern.slice(i, i + 4);
+        // Reject lookaheads and lookbehinds
+        if (
+          prefix.startsWith("(?=") ||
+          prefix.startsWith("(?!") ||
+          prefix.startsWith("(?<=") ||
+          prefix.startsWith("(?<!")
+        ) {
+          return false;
+        }
+        if (prefix.startsWith("(?:")) {
+          advance = 3;
+        } else if (prefix.startsWith("(?<")) {
+          const closeAngle = pattern.indexOf(">", i + 3);
+          if (closeAngle === -1) return false;
+          advance = closeAngle - i + 1;
+        } else {
+          // Inline flag group like (?i:...) or (?i)
+          const flagMatch = /^\(\?[imsU-]+(?::|\))/.exec(pattern.slice(i));
+          if (!flagMatch) return false;
+          if (flagMatch[0].endsWith(")")) {
+            // Standalone inline flag modifier (?i) does not open a capturing/non-capturing group
+            lastWasQuantifier = false;
+            i += flagMatch[0].length;
+            continue;
+          }
+          advance = flagMatch[0].length;
+        }
+      }
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      lastWasQuantifier = false;
+      i += advance;
+      continue;
+    }
+
+    if (ch === "|") {
+      const top = stack[stack.length - 1];
+      if (top) top.hasAlternation = true;
+      lastWasQuantifier = false;
+      i++;
+      continue;
+    }
+
+    if (ch === ")") {
+      if (stack.length <= 1) return false;
+      const closed = stack.pop();
+      if (!closed) return false;
+      const q = readQuantifier(pattern, i + 1);
+      if (q.invalidBound) return false;
+      if (q.isRepeating && (closed.hasQuantifier || closed.hasAlternation)) {
+        return false;
+      }
+      const parent = stack[stack.length - 1];
+      if (parent) {
+        if (closed.hasQuantifier || q.isRepeating) parent.hasQuantifier = true;
+        if (closed.hasAlternation) parent.hasAlternation = true;
+      }
+      lastWasQuantifier = q.isQuantifier;
+      i = q.endIndex;
+      continue;
+    }
+
+    if (ch === "+" || ch === "*" || ch === "?" || ch === "{") {
+      const q = readQuantifier(pattern, i);
+      if (q.isQuantifier) {
+        if (q.invalidBound || lastWasQuantifier) return false;
+        if (q.isRepeating) {
+          const top = stack[stack.length - 1];
+          if (top) top.hasQuantifier = true;
+        }
+        lastWasQuantifier = true;
+        i = q.endIndex;
+        continue;
+      }
+    }
+
+    lastWasQuantifier = false;
+    i++;
+  }
+
+  return !inCharClass && stack.length === 1;
+}
+
+/**
+ * Compiles a validated customer regex using Google's linear-time RE2 engine (`re2js`),
+ * guaranteeing O(n) execution with zero catastrophic backtracking.
+ */
+export function safeCompileRegex(pattern: string): SafeRegexMatcher | null {
+  if (compiledCustomerRegexCache.has(pattern)) {
+    return compiledCustomerRegexCache.get(pattern) ?? null;
+  }
+
+  let compiled: SafeRegexMatcher | null = null;
+  if (isSafeCustomerRegex(pattern)) {
+    try {
+      const translated = RE2JS.translateRegExp(pattern);
+      const re = RE2JS.compile(translated, RE2JS.CASE_INSENSITIVE);
+      if (re.programSize() <= MAX_RE2_PROGRAM_SIZE) {
+        compiled = re;
+      }
+    } catch {
+      compiled = null;
+    }
+  }
+
+  if (compiledCustomerRegexCache.size >= REGEX_CACHE_LIMIT) {
+    const oldestKey = compiledCustomerRegexCache.keys().next().value;
+    if (oldestKey !== undefined) compiledCustomerRegexCache.delete(oldestKey);
+  }
+  compiledCustomerRegexCache.set(pattern, compiled);
+  return compiled;
 }
 
 function escapeRegexLiteral(literal: string): string {
