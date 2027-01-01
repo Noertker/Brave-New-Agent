@@ -21,10 +21,17 @@ export interface ClientUsageSummary {
   stripeReportedCount: number;
 }
 
+export interface TriggerTelemetryStat {
+  triggerId: string;
+  count: number;
+}
+
 export interface UsageDashboardSummary {
   totals: {
     turns: number;
     totalTokens: number;
+    cacheReadInputTokens: number;
+    cacheWriteInputTokens: number;
     cogsMicroUsd: number;
     billableMicroUsd: number;
     cogsUsd: number;
@@ -32,8 +39,11 @@ export interface UsageDashboardSummary {
     grossMarginUsd: number;
     blockedOrEscalated: number;
     flagged: number;
+    terminatedChats: number;
+    skippedGreenTurns: number;
     stripeReportedCount: number;
   };
+  topTriggers: TriggerTelemetryStat[];
   clients: ClientUsageSummary[];
 }
 
@@ -121,11 +131,16 @@ export class JsonlUsageStore implements UsageStore {
 
     let totalTurns = 0;
     let totalTokens = 0;
+    let cacheReadInputTokens = 0;
+    let cacheWriteInputTokens = 0;
     let totalCogs = 0;
     let totalBillable = 0;
     let blockedOrEscalated = 0;
     let flagged = 0;
+    let terminatedChats = 0;
+    let skippedGreenTurns = 0;
     let stripeReportedCount = 0;
+    const triggerCounts = new Map<string, number>();
 
     for (const r of filtered) {
       const tokens =
@@ -135,11 +150,18 @@ export class JsonlUsageStore implements UsageStore {
         r.redTeamOutputTokens;
       totalTurns += 1;
       totalTokens += tokens;
+      cacheReadInputTokens += r.cacheReadInputTokens ?? 0;
+      cacheWriteInputTokens += r.cacheWriteInputTokens ?? 0;
       totalCogs += r.cogsMicroUsd;
       totalBillable += r.billableMicroUsd;
       if (r.action === "BLOCK" || r.action === "ESCALATE") blockedOrEscalated += 1;
       if (r.action === "FLAG") flagged += 1;
+      if (r.shouldTerminate) terminatedChats += 1;
+      if (r.reviewMode === "skipped_green") skippedGreenTurns += 1;
       if (r.stripeReported) stripeReportedCount += 1;
+      for (const tid of r.triggeredIds ?? []) {
+        triggerCounts.set(tid, (triggerCounts.get(tid) ?? 0) + 1);
+      }
 
       let client = map.get(r.clientId);
       if (!client) {
@@ -185,10 +207,17 @@ export class JsonlUsageStore implements UsageStore {
       }))
       .sort((a, b) => b.billableMicroUsd - a.billableMicroUsd);
 
+    const topTriggers: TriggerTelemetryStat[] = Array.from(triggerCounts.entries())
+      .map(([triggerId, count]) => ({ triggerId, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 25);
+
     return {
       totals: {
         turns: totalTurns,
         totalTokens,
+        cacheReadInputTokens,
+        cacheWriteInputTokens,
         cogsMicroUsd: totalCogs,
         billableMicroUsd: totalBillable,
         cogsUsd: microUsdToUsd(totalCogs),
@@ -196,8 +225,11 @@ export class JsonlUsageStore implements UsageStore {
         grossMarginUsd: microUsdToUsd(totalBillable - totalCogs),
         blockedOrEscalated,
         flagged,
+        terminatedChats,
+        skippedGreenTurns,
         stripeReportedCount,
       },
+      topTriggers,
       clients,
     };
   }

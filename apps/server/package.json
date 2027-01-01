@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
-    "test": "tsx --test src/server.test.ts src/cost-efficiency.test.ts src/stream.test.ts",
+    "test": "tsx --test src/server.test.ts src/cost-efficiency.test.ts src/stream.test.ts src/phase1-triggers.test.ts",
     "benchmark": "tsx src/benchmark.ts",
     "typecheck": "tsc --noEmit"
   },

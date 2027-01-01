@@ -82,7 +82,10 @@ describe("Red-Team token efficiency & cost-benefit invariants", () => {
 
   it("proves Red-Team catches semantic policy violations that deterministic checks cannot", async () => {
     const provider = new CountingMockProvider((req) => {
-      assert.equal(req.maxTokens, 512, "Red-Team output must remain tightly token-bounded");
+      assert.ok(
+        (req.maxTokens ?? 0) > 0 && (req.maxTokens ?? 0) <= 512,
+        "Red-Team output must remain tightly token-bounded",
+      );
       return {
         text: JSON.stringify({
           action: "BLOCK",

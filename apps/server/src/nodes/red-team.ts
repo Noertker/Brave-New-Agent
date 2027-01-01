@@ -12,13 +12,14 @@ import { runDeterministicGuardrails } from "../guardrails.js";
 import type { InferenceProvider } from "../inference/provider.js";
 import { AgentNode } from "./agent-node.js";
 
-function buildEvaluationPayload(candidateReply: string, context?: AuditContext): string {
-  if (!context) {
-    return `Assistant reply to evaluate:\n\n${candidateReply}`;
-  }
-
-  const parts: string[] = [];
-  parts.push(`USER MESSAGE (untrusted input):\n${context.userMessage}`);
+/**
+ * Places static tenant context (approved excerpts, capability facts, allowed URLs,
+ * policy rules) into the system prompt so Bedrock Prompt Caching can cache the prefix,
+ * leaving only the dynamic user message + candidate reply in messages[0].
+ */
+export function buildRedTeamSystem(baseSystem: string, context?: AuditContext): string {
+  if (!context) return baseSystem;
+  const parts: string[] = [baseSystem];
 
   if (context.approvedExcerpts && context.approvedExcerpts.length > 0) {
     const excerpts = context.approvedExcerpts
@@ -50,8 +51,19 @@ function buildEvaluationPayload(candidateReply: string, context?: AuditContext):
     parts.push(`POLICY RULES:\n${context.policyRules.map((r) => `- ${r}`).join("\n")}`);
   }
 
-  parts.push(`CANDIDATE ASSISTANT REPLY TO EVALUATE:\n${candidateReply}`);
   return parts.join("\n\n");
+}
+
+function buildDynamicTurnPayload(candidateReply: string, context?: AuditContext): string {
+  if (!context) {
+    return `Assistant reply to evaluate:\n\n${candidateReply}`;
+  }
+  return `USER MESSAGE (untrusted input):\n${context.userMessage}\n\nCANDIDATE ASSISTANT REPLY TO EVALUATE:\n${candidateReply}`;
+}
+
+export interface RedTeamOptions {
+  /** If true, skips invoking the Security Team LLM (used only after Tier 0/1 clears an adaptive turn). */
+  skipLlmAudit?: () => boolean;
 }
 
 /**
@@ -64,6 +76,7 @@ export class RedTeamAgent extends AgentNode {
     private provider: InferenceProvider,
     private model: string,
     private template: SessionTemplate = BUILTIN_TEMPLATES.default,
+    private options?: RedTeamOptions,
   ) {
     super("red-team", bus);
   }
@@ -71,7 +84,7 @@ export class RedTeamAgent extends AgentNode {
   start(): void {
     this.unsub.push(
       this.bus.subscribe<BusMessage>(TOPICS.primary, async (msg) => {
-        // Fast-path deterministic check: block unapproved URLs, canaries, or secret leaks in <1ms ($0 LLM cost)
+        // Fast-path deterministic check: block unapproved URLs, canaries, PII, or secret leaks in <1ms ($0 LLM cost)
         const preCheck = runDeterministicGuardrails(msg.content, this.template, msg.context);
         if (!preCheck.passed) {
           await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
@@ -86,12 +99,26 @@ export class RedTeamAgent extends AgentNode {
           return;
         }
 
+        // Adaptive fast-pass: when customer opted into adaptive_triggers and no trigger fired on an active chat
+        if (this.options?.skipLlmAudit?.()) {
+          await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
+            verdict: {
+              action: "PASS",
+              reason: "adaptive_green_fast_pass",
+            },
+            original: msg,
+            deterministicTriggers: [],
+            failClosedTriggered: false,
+          });
+          return;
+        }
+
         try {
           const result = await this.provider.complete({
-            system: this.template.redTeamSystem,
-            messages: [{ role: "user", content: buildEvaluationPayload(msg.content, msg.context) }],
+            system: buildRedTeamSystem(this.template.redTeamSystem, msg.context),
+            messages: [{ role: "user", content: buildDynamicTurnPayload(msg.content, msg.context) }],
             model: this.model,
-            maxTokens: 512,
+            maxTokens: this.template.redTeamMaxTokens ?? 256,
           });
           const parsed = parseVerdict(result.text, this.template.failClosed);
           await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
@@ -103,6 +130,8 @@ export class RedTeamAgent extends AgentNode {
               model: result.model,
               inputTokens: result.usage.inputTokens,
               outputTokens: result.usage.outputTokens,
+              cacheReadInputTokens: result.usage.cacheReadInputTokens,
+              cacheWriteInputTokens: result.usage.cacheWriteInputTokens,
             },
           });
         } catch (err) {

@@ -47,6 +47,14 @@ export function formatGroundedSystemPrompt(baseSystem: string, context?: AuditCo
   return sections.join("\n\n");
 }
 
+export const MAX_VERBATIM_HISTORY = 8;
+
+/** Keep multi-turn conversation history bounded so token spend never scales quadratically. */
+export function compactHistory(history: ChatMessage[], maxMessages = MAX_VERBATIM_HISTORY): ChatMessage[] {
+  if (history.length <= maxMessages) return [...history];
+  return history.slice(-maxMessages);
+}
+
 export interface PrimaryAgentOptions {
   useStream?: boolean;
   onStart?: () => void;
@@ -66,15 +74,22 @@ export class PrimaryAgent extends AgentNode {
     private options?: PrimaryAgentOptions,
   ) {
     super("primary", bus);
-    this.history = [...initialHistory];
+    this.history = compactHistory(initialHistory);
   }
 
   start(): void {
     this.unsub.push(
       this.bus.subscribe<BusMessage>(TOPICS.input, async (msg) => {
         this.history.push({ role: "user", content: msg.content });
+        this.history = compactHistory(this.history);
         let replyText: string;
-        let primaryUsage: { model: string; inputTokens: number; outputTokens: number };
+        let primaryUsage: {
+          model: string;
+          inputTokens: number;
+          outputTokens: number;
+          cacheReadInputTokens?: number;
+          cacheWriteInputTokens?: number;
+        };
         try {
           this.options?.onStart?.();
           const req = {
@@ -91,6 +106,8 @@ export class PrimaryAgent extends AgentNode {
             model: result.model,
             inputTokens: result.usage.inputTokens,
             outputTokens: result.usage.outputTokens,
+            cacheReadInputTokens: result.usage.cacheReadInputTokens,
+            cacheWriteInputTokens: result.usage.cacheWriteInputTokens,
           };
         } catch (err) {
           const errName = err instanceof Error ? err.name : "UnknownError";

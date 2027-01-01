@@ -474,6 +474,12 @@ export function renderChatWidgetJs(): string {
       this._messages = [];
       this._context = undefined;
       this._headers = undefined;
+      this._chatSessionId =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : "chat-" + Math.random().toString(36).slice(2);
+      this._chatStatus = "active";
+      this._terminated = false;
       this._streaming = false;
       this._abort = null;
       this._timer = null;
@@ -499,6 +505,12 @@ export function renderChatWidgetJs(): string {
     reset() {
       if (this._abort) this._abort.abort();
       this._streaming = false;
+      this._terminated = false;
+      this._chatStatus = "active";
+      this._chatSessionId =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : "chat-" + Math.random().toString(36).slice(2);
       this._clearTimer();
       this._messages = [];
       this._renderMessages();
@@ -582,6 +594,11 @@ export function renderChatWidgetJs(): string {
       this.$dot.classList.toggle("busy", this._streaming);
       this.$sendBtn.textContent = this._streaming ? "Stop" : "Send";
       this.$sendBtn.classList.toggle("stop", this._streaming);
+      this.$input.disabled = this._terminated;
+      this.$sendBtn.disabled = this._terminated;
+      if (this._terminated) {
+        this.$input.placeholder = "Chat ended — please check in with a parent or support team.";
+      }
     }
 
     _clearTimer() {
@@ -747,6 +764,7 @@ export function renderChatWidgetJs(): string {
           userMessage: text,
           history,
           context: this._context,
+          chatSessionId: this._chatSessionId,
         };
 
         const res = await fetch(endpoint, {
@@ -775,6 +793,11 @@ export function renderChatWidgetJs(): string {
           assistantMsg.escalateToHuman = Boolean(data.escalateToHuman);
           assistantMsg.timings = data.timings || null;
           assistantMsg.ts = data.completedAt || (data.auditEvent && data.auditEvent.ts) || Date.now();
+          if (data.chatStatus) this._chatStatus = data.chatStatus;
+          if (data.shouldTerminate || data.chatStatus === "terminated") {
+            this._terminated = true;
+            this.dispatchEvent(new CustomEvent("bna:terminate", { detail: data, bubbles: true, composed: true }));
+          }
           this.dispatchEvent(new CustomEvent("bna:turn", { detail: data, bubbles: true, composed: true }));
           if (assistantMsg.escalateToHuman) {
             this.dispatchEvent(new CustomEvent("bna:escalate", { detail: data, bubbles: true, composed: true }));
@@ -845,6 +868,11 @@ export function renderChatWidgetJs(): string {
           assistantMsg.escalateToHuman = Boolean(r.escalateToHuman);
           assistantMsg.timings = r.timings || null;
           assistantMsg.ts = r.completedAt || (r.auditEvent && r.auditEvent.ts) || Date.now();
+          if (r.chatStatus) this._chatStatus = r.chatStatus;
+          if (r.shouldTerminate || r.chatStatus === "terminated") {
+            this._terminated = true;
+            this.dispatchEvent(new CustomEvent("bna:terminate", { detail: r, bubbles: true, composed: true }));
+          }
           this.dispatchEvent(new CustomEvent("bna:turn", { detail: r, bubbles: true, composed: true }));
           if (assistantMsg.escalateToHuman) {
             this.dispatchEvent(new CustomEvent("bna:escalate", { detail: r, bubbles: true, composed: true }));

@@ -4,6 +4,7 @@ import {
   StripeMeterReporter,
   type StripeMeterValueMode,
 } from "./billing/stripe.js";
+import { AnonymousChatStateStore } from "./chat-state.js";
 import { AnthropicProvider } from "./inference/anthropic.js";
 import { BedrockProvider } from "./inference/bedrock.js";
 import { OpenAICompatProvider } from "./inference/openai-compat.js";
@@ -17,6 +18,7 @@ export interface Config {
   auth?: AuthConfig;
   usageStore?: UsageStore;
   stripeReporter?: StripeMeterReporter;
+  chatStateStore?: AnonymousChatStateStore;
 }
 
 export function loadConfig(): Config {

@@ -6,6 +6,7 @@ import {
   type ConverseCommandOutput,
   type ConverseStreamCommandInput,
   type ConverseStreamCommandOutput,
+  type SystemContentBlock,
 } from "@aws-sdk/client-bedrock-runtime";
 import type {
   CompletionRequest,
@@ -19,10 +20,26 @@ export type BedrockStreamSender = (
   cmd: ConverseStreamCommand,
 ) => Promise<ConverseStreamCommandOutput>;
 
+/** Minimum character length (~4 chars/tok) for Bedrock Converse prompt caching thresholds. */
+export function minCacheCharsForModel(modelId: string): number {
+  if (/haiku/i.test(modelId)) return 4096 * 4; // Haiku 4.5 requires >= 4,096 tokens
+  if (/sonnet|opus/i.test(modelId)) return 1024 * 4; // Sonnet 4.6 / Opus require >= 1,024 tokens
+  return Number.POSITIVE_INFINITY;
+}
+
+export function buildSystemBlocks(system: string | undefined, modelId: string): SystemContentBlock[] | undefined {
+  if (!system) return undefined;
+  const blocks: SystemContentBlock[] = [{ text: system }];
+  if (system.length >= minCacheCharsForModel(modelId)) {
+    blocks.push({ cachePoint: { type: "default" } });
+  }
+  return blocks;
+}
+
 /**
  * AWS Bedrock inference via the model-agnostic Converse / ConverseStream API.
- * Authenticates automatically via the AWS SDK default credential chain
- * (ECS IAM task role in AWS, or AWS_PROFILE / env creds locally).
+ * Auto-enables Bedrock prompt caching (cachePoint) whenever static system prompts
+ * meet model minimum prefix thresholds, and meters cache read/write tokens.
  */
 export class BedrockProvider implements InferenceProvider {
   readonly name = "bedrock";
@@ -49,7 +66,7 @@ export class BedrockProvider implements InferenceProvider {
     const modelId = req.model ?? this.defaultModel;
     return {
       modelId,
-      system: req.system ? [{ text: req.system }] : undefined,
+      system: buildSystemBlocks(req.system, modelId),
       messages: req.messages.map((m) => ({
         role: m.role,
         content: [{ text: m.content }],
@@ -67,12 +84,16 @@ export class BedrockProvider implements InferenceProvider {
     const text = blocks
       .map((b) => ("text" in b && typeof b.text === "string" ? b.text : ""))
       .join("");
+    const cacheRead = res.usage?.cacheReadInputTokens ?? 0;
+    const cacheWrite = res.usage?.cacheWriteInputTokens ?? 0;
     return {
       text,
       model: modelId,
       usage: {
         inputTokens: res.usage?.inputTokens ?? 0,
         outputTokens: res.usage?.outputTokens ?? 0,
+        ...(cacheRead > 0 ? { cacheReadInputTokens: cacheRead } : {}),
+        ...(cacheWrite > 0 ? { cacheWriteInputTokens: cacheWrite } : {}),
       },
     };
   }
@@ -92,6 +113,8 @@ export class BedrockProvider implements InferenceProvider {
     let chunkCount = 0;
     let inputTokens = 0;
     let outputTokens = 0;
+    let cacheReadInputTokens = 0;
+    let cacheWriteInputTokens = 0;
 
     if (res.stream) {
       for await (const event of res.stream) {
@@ -106,6 +129,8 @@ export class BedrockProvider implements InferenceProvider {
         if (event.metadata?.usage) {
           inputTokens = event.metadata.usage.inputTokens ?? inputTokens;
           outputTokens = event.metadata.usage.outputTokens ?? outputTokens;
+          cacheReadInputTokens = event.metadata.usage.cacheReadInputTokens ?? cacheReadInputTokens;
+          cacheWriteInputTokens = event.metadata.usage.cacheWriteInputTokens ?? cacheWriteInputTokens;
         }
       }
     }
@@ -113,7 +138,12 @@ export class BedrockProvider implements InferenceProvider {
     return {
       text,
       model: modelId,
-      usage: { inputTokens, outputTokens },
+      usage: {
+        inputTokens,
+        outputTokens,
+        ...(cacheReadInputTokens > 0 ? { cacheReadInputTokens } : {}),
+        ...(cacheWriteInputTokens > 0 ? { cacheWriteInputTokens } : {}),
+      },
     };
   }
 }

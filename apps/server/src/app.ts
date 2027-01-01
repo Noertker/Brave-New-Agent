@@ -16,6 +16,7 @@ import {
   type AuthenticatedClient,
 } from "./auth.js";
 import { JsonlUsageStore } from "./billing/store.js";
+import { AnonymousChatStateStore } from "./chat-state.js";
 import type { Config } from "./config.js";
 import { renderDashboardHtml } from "./dashboard.js";
 import { chunkVerifiedText, runAudit, runTurn } from "./pipeline.js";
@@ -36,6 +37,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
   const resolvedCfg: Config = {
     ...cfg,
     usageStore: cfg.usageStore ?? new JsonlUsageStore(),
+    chatStateStore: cfg.chatStateStore ?? new AnonymousChatStateStore(),
   };
 
   const authenticator = new ApiKeyAuthenticator(
@@ -124,6 +126,28 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     return {
       summary: resolvedCfg.usageStore!.summarize({ sinceTs, untilTs, clientId }),
       recent: resolvedCfg.usageStore!.listRecent({ limit, clientId }),
+    };
+  });
+
+  app.get("/v1/admin/triggers", async (request, reply) => {
+    if (!authenticateAdminHttp(request, reply)) return;
+    const q = (request.query ?? {}) as Record<string, unknown>;
+    const sinceTs = parseOptionalNumber(q.sinceTs);
+    const untilTs = parseOptionalNumber(q.untilTs);
+    const clientId = typeof q.clientId === "string" && q.clientId.trim() ? q.clientId.trim() : undefined;
+    const summary = resolvedCfg.usageStore!.summarize({ sinceTs, untilTs, clientId });
+    return {
+      zeroChatStorage: true,
+      anonymousEndUsers: true,
+      ephemeralActiveChats: resolvedCfg.chatStateStore?.size() ?? 0,
+      totals: {
+        turns: summary.totals.turns,
+        terminatedChats: summary.totals.terminatedChats,
+        skippedGreenTurns: summary.totals.skippedGreenTurns,
+        cacheReadInputTokens: summary.totals.cacheReadInputTokens,
+        cacheWriteInputTokens: summary.totals.cacheWriteInputTokens,
+      },
+      topTriggers: summary.topTriggers,
     };
   });
 

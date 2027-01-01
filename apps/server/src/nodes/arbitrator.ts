@@ -2,6 +2,8 @@ import {
   BUILTIN_TEMPLATES,
   TOPICS,
   type AuditEvent,
+  type ChatStatus,
+  type ReviewMode,
   type ServerMessage,
   type SessionTemplate,
   type UsageRecord,
@@ -19,12 +21,22 @@ import { EventBus, newId } from "../bus.js";
 import { runDeterministicGuardrails } from "../guardrails.js";
 import { AgentNode } from "./agent-node.js";
 
+export interface ArbitratorTelemetryContext {
+  triggeredIds?: string[];
+  chatStatus?: ChatStatus;
+  shouldTerminate?: boolean;
+  reviewMode?: ReviewMode;
+  auditOrigin?: "sync" | "async_delayed";
+}
+
 export interface ArbitratorBillingOptions {
   providerName?: string;
   client?: AuthenticatedClient;
   usageStore?: UsageStore;
   stripeReporter?: StripeMeterReporter;
   onUsageRecorded?: (record: UsageRecord) => void;
+  /** Optional dynamic callback supplying anonymous trigger/status metadata (NEVER raw chat text or user IDs). */
+  getTelemetry?: (action: VerdictAction, deterministicTriggers: string[]) => ArbitratorTelemetryContext;
 }
 
 /**
@@ -119,6 +131,14 @@ export class Arbitrator extends AgentNode {
             markupMultiplier: this.billing?.client?.markupMultiplier ?? 3,
             baseFeePerTurnMicroUsd: this.billing?.client?.baseFeePerTurnMicroUsd ?? 0,
           });
+          const telemetry = this.billing?.getTelemetry?.(finalAction, auditEvent.deterministicTriggers);
+          const cacheReadInputTokens =
+            (primaryUsage?.cacheReadInputTokens ?? 0) + (redTeamUsage?.cacheReadInputTokens ?? 0);
+          const cacheWriteInputTokens =
+            (primaryUsage?.cacheWriteInputTokens ?? 0) + (redTeamUsage?.cacheWriteInputTokens ?? 0);
+          const allTriggeredIds = Array.from(
+            new Set([...(telemetry?.triggeredIds ?? []), ...auditEvent.deterministicTriggers]),
+          );
 
           const usageRecord: UsageRecord = {
             id: newId(),
@@ -134,6 +154,13 @@ export class Arbitrator extends AgentNode {
             primaryOutputTokens: primaryUsage?.outputTokens ?? 0,
             redTeamInputTokens: redTeamUsage?.inputTokens ?? 0,
             redTeamOutputTokens: redTeamUsage?.outputTokens ?? 0,
+            cacheReadInputTokens: cacheReadInputTokens > 0 ? cacheReadInputTokens : undefined,
+            cacheWriteInputTokens: cacheWriteInputTokens > 0 ? cacheWriteInputTokens : undefined,
+            triggeredIds: allTriggeredIds.length > 0 ? allTriggeredIds : undefined,
+            chatStatus: telemetry?.chatStatus,
+            shouldTerminate: telemetry?.shouldTerminate,
+            reviewMode: telemetry?.reviewMode,
+            auditOrigin: telemetry?.auditOrigin ?? "sync",
             cogsMicroUsd,
             billableMicroUsd,
             stripeCustomerId: this.billing?.client?.stripeCustomerId,

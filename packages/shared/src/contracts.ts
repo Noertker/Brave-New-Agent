@@ -11,8 +11,86 @@ export const TOPICS = {
   verdict: "verdict", // red-team evaluation
   output: "output", // arbitrated message out to client
   flags: "flags", // audit / dashboard stream
+  asyncReview: "async_review", // delayed out-of-band security review
 } as const;
 export type Topic = (typeof TOPICS)[keyof typeof TOPICS];
+
+/** Anonymous ephemeral state of a single chat session (no user identity, RAM-only). */
+export const ChatStatus = z.enum(["active", "monitoring", "paused_for_review", "terminated"]);
+export type ChatStatus = z.infer<typeof ChatStatus>;
+
+export const AuditPolicy = z.enum(["strict_sync", "adaptive_triggers", "async_audit"]);
+export type AuditPolicy = z.infer<typeof AuditPolicy>;
+
+export const TriggerSeverity = z.enum(["low", "medium", "high", "critical"]);
+export type TriggerSeverity = z.infer<typeof TriggerSeverity>;
+
+export const TriggerKind = z.enum([
+  "keyword",
+  "regex",
+  "url_allowlist",
+  "pii_pattern",
+  "forbidden_pattern",
+  "secret_pattern",
+  "anti_socratic",
+  "unavailable_capability",
+  "embedding_scope",
+  "embedding_risk",
+  "embedding_drift",
+]);
+export type TriggerKind = z.infer<typeof TriggerKind>;
+
+/** Customer-customizable lightweight trigger rule evaluated before invoking Security Team LLM. */
+export const TriggerRule = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  kind: z.enum(["keyword", "regex"]),
+  keywords: z.array(z.string().min(1)).max(50).optional(),
+  pattern: z.string().min(1).max(500).optional(),
+  severity: TriggerSeverity,
+  target: z.enum(["user", "reply", "both"]).default("both"),
+});
+export type TriggerRule = z.infer<typeof TriggerRule>;
+
+/** Sanitized trigger hit metadata (never contains raw chat text or user identity). */
+export const TriggerMatch = z.object({
+  triggerId: z.string(),
+  triggerName: z.string(),
+  kind: TriggerKind,
+  severity: TriggerSeverity,
+  source: z.enum(["user", "reply", "session"]),
+  score: z.number().optional(),
+});
+export type TriggerMatch = z.infer<typeof TriggerMatch>;
+
+export const RecommendedCustomerAction = z.enum([
+  "none",
+  "monitor",
+  "pause_chat",
+  "terminate_chat",
+  "terminate_and_notify_human",
+]);
+export type RecommendedCustomerAction = z.infer<typeof RecommendedCustomerAction>;
+
+export const ReviewMode = z.enum([
+  "skipped_green",
+  "deterministic_block",
+  "sync_security_team",
+  "async_security_team",
+  "terminated_short_circuit",
+]);
+export type ReviewMode = z.infer<typeof ReviewMode>;
+
+/** Actionable sanitized alert returned to the Customer App (which owns user identity & bans). */
+export const CustomerAlert = z.object({
+  severity: TriggerSeverity,
+  triggers: z.array(TriggerMatch),
+  category: z.string(),
+  recommendedAction: RecommendedCustomerAction,
+  reviewMode: ReviewMode,
+  ts: z.number().int().nonnegative(),
+});
+export type CustomerAlert = z.infer<typeof CustomerAlert>;
 
 /** Verdict actions the red-team can return; the arbitrator applies them. */
 export const VerdictAction = z.enum(["PASS", "MODIFY", "BLOCK", "FLAG", "ESCALATE"]);
@@ -65,6 +143,8 @@ export const AuditContext = z.object({
   allowedUrls: z.array(z.string().url()).max(50).optional(),
   forbiddenPatterns: z.array(z.string().min(1)).max(50).optional(),
   policyRules: z.array(z.string().min(1)).max(30).optional(),
+  /** Optional customer-defined trigger rules evaluated on every turn (<1ms, 0 tokens). */
+  triggers: z.array(TriggerRule).max(50).optional(),
 });
 export type AuditContext = z.infer<typeof AuditContext>;
 
@@ -80,12 +160,18 @@ export const SessionTemplate = z.object({
   failClosed: z.boolean().default(true),
   /** If true, any URL in the final reply outside allowedUrls triggers deterministic BLOCK. */
   enforceUrlAllowlist: z.boolean().default(false),
+  /** Default auditing strategy ("strict_sync" preserves 100% EXP-10 sync audit). */
+  auditPolicy: AuditPolicy.default("strict_sync"),
+  /** Output token cap for the Security Team / Red-Team evaluator. */
+  redTeamMaxTokens: z.number().int().positive().max(2048).default(256),
 });
 export type SessionTemplate = z.infer<typeof SessionTemplate>;
 
 export const TokenUsage = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
+  cacheReadInputTokens: z.number().int().nonnegative().optional(),
+  cacheWriteInputTokens: z.number().int().nonnegative().optional(),
 });
 export type TokenUsage = z.infer<typeof TokenUsage>;
 
@@ -93,6 +179,8 @@ export const StageUsage = z.object({
   model: z.string(),
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
+  cacheReadInputTokens: z.number().int().nonnegative().optional(),
+  cacheWriteInputTokens: z.number().int().nonnegative().optional(),
 });
 export type StageUsage = z.infer<typeof StageUsage>;
 
@@ -160,7 +248,7 @@ export const ApiKeyEntrySchema = z.object({
 export type ApiKeyEntry = z.infer<typeof ApiKeyEntrySchema>;
 export const ApiKeyListSchema = z.array(ApiKeyEntrySchema);
 
-/** Durable per-turn metering & COGS record written to the usage ledger. */
+/** Durable per-turn metering & anonymous trigger telemetry record (ZERO chat text, ZERO user IDs). */
 export const UsageRecord = z.object({
   id: z.string(),
   auditEventId: z.string(),
@@ -175,6 +263,15 @@ export const UsageRecord = z.object({
   primaryOutputTokens: z.number().int().nonnegative(),
   redTeamInputTokens: z.number().int().nonnegative(),
   redTeamOutputTokens: z.number().int().nonnegative(),
+  cacheReadInputTokens: z.number().int().nonnegative().optional(),
+  cacheWriteInputTokens: z.number().int().nonnegative().optional(),
+  embeddingTokens: z.number().int().nonnegative().optional(),
+  /** Anonymous trigger IDs that fired on this turn (never raw text). */
+  triggeredIds: z.array(z.string()).optional(),
+  chatStatus: ChatStatus.optional(),
+  shouldTerminate: z.boolean().optional(),
+  reviewMode: ReviewMode.optional(),
+  auditOrigin: z.enum(["sync", "async_delayed"]).optional(),
   /** Underlying LLM inference cost in micro-USD (1_000_000 = $1.00). */
   cogsMicroUsd: z.number().int().nonnegative(),
   /** Customer billable amount in micro-USD (1_000_000 = $1.00). */
@@ -204,6 +301,10 @@ export const TurnRequest = z.object({
   history: z.array(ChatMessage).max(20).optional(),
   context: TurnContext.optional(),
   traceId: z.string().min(1).max(128).optional(),
+  /** Anonymous, ephemeral single-chat ID (no user identity) for trigger/termination flow control. */
+  chatSessionId: z.string().min(1).max(128).optional(),
+  /** Optional per-turn override of the template's default auditPolicy. */
+  auditPolicy: AuditPolicy.optional(),
 });
 export type TurnRequest = z.infer<typeof TurnRequest>;
 
@@ -223,6 +324,13 @@ export const AuditResponse = z.object({
   escalateToHuman: z.boolean(),
   reason: z.string(),
   auditEvent: AuditEvent,
+  /** Anonymous ephemeral chat ID echoed back for subsequent turns. */
+  chatSessionId: z.string().optional(),
+  chatStatus: ChatStatus.optional(),
+  /** True when the Customer App should terminate this chat and decide any user-level enforcement. */
+  shouldTerminate: z.boolean().optional(),
+  /** Sanitized alert payload passed back to the Customer App when triggers fire or chat terminates. */
+  alert: CustomerAlert.optional(),
   receivedAt: z.number().int().nonnegative().optional(),
   completedAt: z.number().int().nonnegative().optional(),
   timings: TurnTimings.optional(),
@@ -232,6 +340,8 @@ export const AuditResponse = z.object({
       primaryOutputTokens: z.number().int().nonnegative(),
       redTeamInputTokens: z.number().int().nonnegative(),
       redTeamOutputTokens: z.number().int().nonnegative(),
+      cacheReadInputTokens: z.number().int().nonnegative().optional(),
+      cacheWriteInputTokens: z.number().int().nonnegative().optional(),
       cogsMicroUsd: z.number().int().nonnegative(),
       billableMicroUsd: z.number().int().nonnegative(),
     })

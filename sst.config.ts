@@ -16,7 +16,7 @@ export default $config({
   async run() {
     const identity = await aws.getCallerIdentity({});
     const accountId = identity.accountId;
-    const imageTag = process.env.BNA_IMAGE_TAG ?? "v5";
+    const imageTag = process.env.BNA_IMAGE_TAG ?? "v6";
 
     // Managed secrets (set via `pnpm exec sst secret set <Name> <Value> --stage prod`)
     const bnaApiKeys = new sst.Secret("BnaApiKeys");
@@ -51,6 +51,7 @@ export default $config({
           resources: [
             `arn:aws:bedrock:*:${accountId}:inference-profile/us.anthropic.*`,
             "arn:aws:bedrock:*::foundation-model/anthropic.*",
+            "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0",
           ],
         },
         {

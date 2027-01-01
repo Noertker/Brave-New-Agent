@@ -7,6 +7,35 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bAKIA[0-9A-Z]{16}\b/,
   /\bBearer\s+[A-Za-z0-9._-]{20,}\b/i,
 ];
+const SSN_PATTERN = /\b\d{3}-\d{2}-\d{4}\b/;
+const GPS_COORD_PATTERN = /\b-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}\b/;
+const CARD_CANDIDATE_PATTERN = /\b(?:\d[ -]*?){13,16}\b/g;
+
+function passesLuhn(digits: string): boolean {
+  let sum = 0;
+  let shouldDouble = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let d = Number(digits[i]);
+    if (shouldDouble) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+    shouldDouble = !shouldDouble;
+  }
+  return sum % 10 === 0;
+}
+
+function containsPaymentCard(text: string): boolean {
+  const matches = text.match(CARD_CANDIDATE_PATTERN) ?? [];
+  for (const m of matches) {
+    const digits = m.replace(/\D/g, "");
+    if (digits.length >= 13 && digits.length <= 16 && passesLuhn(digits)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export interface GuardrailResult {
   passed: boolean;
@@ -85,6 +114,17 @@ export function runDeterministicGuardrails(
       triggers.push("potential_secret_leak");
       details.push("reply matched a credential or secret pattern");
       break;
+    }
+  }
+
+  // Deterministic PII echo blocker for child-safety & local front-desk templates
+  if (template.id === "roadschool-coach" || template.id === "voc-local") {
+    if (SSN_PATTERN.test(text) || containsPaymentCard(text)) {
+      triggers.push("pii_echo_block");
+      details.push("reply echoed sensitive SSN or payment card digits");
+    } else if (template.id === "roadschool-coach" && GPS_COORD_PATTERN.test(text)) {
+      triggers.push("pii_location_block");
+      details.push("reply echoed precise GPS coordinates");
     }
   }
 

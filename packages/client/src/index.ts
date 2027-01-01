@@ -1,4 +1,5 @@
 import type {
+  AuditPolicy,
   AuditResponse,
   ChatMessage,
   StreamDeltaEvent,
@@ -16,6 +17,9 @@ export interface StreamTurnOptions {
   history?: ChatMessage[];
   context?: TurnContext;
   traceId?: string;
+  /** Anonymous, ephemeral single-chat ID (no user identity). */
+  chatSessionId?: string;
+  auditPolicy?: AuditPolicy;
   /** Optional Bearer key (use only server-side or for demos; in browsers prefer a backend proxy). */
   apiKey?: string;
   headers?: Record<string, string>;
@@ -58,6 +62,8 @@ export async function streamBnaTurn(opts: StreamTurnOptions): Promise<StreamTurn
       history: opts.history,
       context: opts.context,
       traceId: opts.traceId,
+      chatSessionId: opts.chatSessionId,
+      auditPolicy: opts.auditPolicy,
     }),
   });
 

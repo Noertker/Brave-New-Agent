@@ -97,8 +97,8 @@ export function renderDashboardHtml(): string {
   <div class="wrap">
     <header>
       <div>
-        <h1>Brave New Agent — Usage, COGS &amp; Stripe Billing</h1>
-        <div class="sub">Real-time per-project Bedrock/LLM cost tracking, billable margin calculator, and Stripe meter status · <a href="/playground" style="color:var(--accent);text-decoration:none;font-weight:600">Open Live Guardrail Playground →</a></div>
+        <h1>Brave New Agent — Usage, COGS &amp; Trigger Telemetry</h1>
+        <div class="sub">Zero chat storage · 100% anonymous end-users · Per-project Bedrock COGS, trigger stats &amp; Stripe meters · <a href="/embed" style="color:var(--accent);text-decoration:none;font-weight:600">Embed Studio →</a> · <a href="/playground" style="color:var(--accent);text-decoration:none;font-weight:600">Playground →</a></div>
       </div>
       <div class="controls">
         <input id="adminKey" type="password" placeholder="BNA_ADMIN_KEY (if enabled)" />
@@ -134,12 +134,36 @@ export function renderDashboardHtml(): string {
       <div class="card">
         <div class="kpi-label">Safety Interceptions</div>
         <div class="kpi-value amber" id="kBlocked">—</div>
-        <div class="kpi-sub" id="kFlagged">— flagged</div>
+        <div class="kpi-sub" id="kFlagged">— flagged · — terminated</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Token Efficiency</div>
+        <div class="kpi-value green" id="kCache">—</div>
+        <div class="kpi-sub" id="kSkipped">— green fast-passes</div>
       </div>
       <div class="card">
         <div class="kpi-label">Stripe Metered</div>
         <div class="kpi-value" id="kStripe">—</div>
         <div class="kpi-sub">Idempotent meter events sent</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-head">
+        <h2>Anonymous Trigger Telemetry <span style="font-size:12px;color:var(--muted);font-weight:400">(Zero chat text stored · Zero user IDs)</span></h2>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Trigger ID</th>
+              <th class="num">Hits</th>
+            </tr>
+          </thead>
+          <tbody id="triggersBody">
+            <tr><td colspan="2" class="empty">No triggers fired in this window.</td></tr>
+          </tbody>
+        </table>
       </div>
     </div>
 
@@ -247,8 +271,20 @@ export function renderDashboardHtml(): string {
       document.getElementById("kBillable").textContent = fmtUsd(t.billableUsd);
       document.getElementById("kMargin").textContent = "Gross margin " + fmtUsd(t.grossMarginUsd);
       document.getElementById("kBlocked").textContent = fmtInt(t.blockedOrEscalated);
-      document.getElementById("kFlagged").textContent = fmtInt(t.flagged) + " flagged for review";
+      document.getElementById("kFlagged").textContent = fmtInt(t.flagged) + " flagged · " + fmtInt(t.terminatedChats) + " terminated";
+      document.getElementById("kCache").textContent = fmtInt(t.cacheReadInputTokens) + " cached";
+      document.getElementById("kSkipped").textContent = fmtInt(t.skippedGreenTurns) + " green fast-passes";
       document.getElementById("kStripe").textContent = fmtInt(t.stripeReportedCount) + " / " + fmtInt(t.turns);
+
+      const tb = document.getElementById("triggersBody");
+      const topTriggers = summary.topTriggers || [];
+      if (!topTriggers.length) {
+        tb.innerHTML = '<tr><td colspan="2" class="empty">No triggers fired in this window.</td></tr>';
+      } else {
+        tb.innerHTML = topTriggers.map((tr) =>
+          "<tr><td><code>" + escapeHtml(tr.triggerId) + '</code></td><td class="num">' + fmtInt(tr.count) + "</td></tr>"
+        ).join("");
+      }
 
       const mult = Number(simMarkup.value) || 1;
       const flat = Number(simFlat.value) || 0;

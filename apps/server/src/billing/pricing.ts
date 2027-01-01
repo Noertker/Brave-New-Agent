@@ -33,6 +33,8 @@ const DEFAULT_RATES: PricingPattern[] = [
   { match: /nova-pro/i, rate: { inputPerMillionUsd: 0.8, outputPerMillionUsd: 3.2 } },
   { match: /nova-lite/i, rate: { inputPerMillionUsd: 0.06, outputPerMillionUsd: 0.24 } },
   { match: /nova-micro/i, rate: { inputPerMillionUsd: 0.035, outputPerMillionUsd: 0.14 } },
+  // Amazon Titan Text Embeddings V2 ($0.02 / 1M input tokens)
+  { match: /titan-embed-text-v2/i, rate: { inputPerMillionUsd: 0.02, outputPerMillionUsd: 0 } },
   // Local / self-hosted models (zero API COGS by default)
   { match: /^(llama|mistral|qwen|gemma|phi)/i, rate: { inputPerMillionUsd: 0, outputPerMillionUsd: 0 } },
 ];
@@ -47,13 +49,21 @@ export function lookupModelRate(model?: string): ModelRate {
   return FALLBACK_RATE;
 }
 
-/** Calculate exact COGS in integer micro-USD (1_000_000 micro-USD = $1.00). */
+/**
+ * Calculate exact COGS in integer micro-USD (1_000_000 micro-USD = $1.00).
+ * Accounts for AWS Bedrock Prompt Caching rates:
+ * - cacheReadInputTokens billed at 0.10x input rate (90% discount)
+ * - cacheWriteInputTokens billed at 1.25x input rate (5-min TTL)
+ */
 export function calculateStageCogsMicroUsd(stage?: StageUsage): number {
   if (!stage) return 0;
   const rate = lookupModelRate(stage.model);
-  // inputTokens * (USD per 1M tokens) = exact micro-USD!
+  const cacheRead = stage.cacheReadInputTokens ?? 0;
+  const cacheWrite = stage.cacheWriteInputTokens ?? 0;
   const raw =
     stage.inputTokens * rate.inputPerMillionUsd +
+    cacheRead * rate.inputPerMillionUsd * 0.1 +
+    cacheWrite * rate.inputPerMillionUsd * 1.25 +
     stage.outputTokens * rate.outputPerMillionUsd;
   return Math.round(raw);
 }
