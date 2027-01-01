@@ -1,33 +1,33 @@
 # Brave New Agent (BNA)
 
-**Open-source, real-time audited AI safety & coaching engine** — built with **Zero Chat Storage** and **100% Anonymous End-Users**.
+**Brave New Agent is an open-source tool that runs real-time Trust & Safety agents at scale for organizations.**
 
-Every conversation turn flows through lightweight customizable **Triggers**, a fail-closed **Security Team (Red-Team) Agent**, and a deterministic **Arbitrator** (`PASS` / `MODIFY` / `BLOCK` / `FLAG` / `ESCALATE`) *before* a single token reaches the end-user.
+Independent Trust & Safety agents monitor conversations and verify that model outputs adhere to your organization's strict protocols and procedures — **reducing hallucinations, enforcing accuracy, and preventing off-policy responses** before a single token reaches the end-user — all with **Zero Chat Storage** and **100% Anonymous End-Users**.
 
 ```
 Customer App / <bna-chat>
-   │  (anonymous chatSessionId, context, custom triggers)
+   │  (anonymous chatSessionId, org protocols, custom triggers)
    ▼
-Primary Agent ──▶ Tier 0 Guardrails & Triggers (<1ms, $0)
+Primary Agent ──▶ Tier 0 Guardrails & Custom Triggers (<1ms, $0)
                        │
-                       ├── Critical Trigger / Hard Block ──▶ Arbitrator (BLOCK/ESCALATE, $0 LLM audit)
-                       ├── Clean (adaptive_triggers) ──────▶ Arbitrator (PASS, 0 Red-Team tokens)
-                       └── Triggered / strict_sync ────────▶ Security Team Agent ──▶ Arbitrator
-                                                                                        │
-                                                                 ┌──────────────────────┴───────────────────────┐
-                                                                 ▼                                              ▼
-                                                   Verified Reply / SSE Stream                     Anonymous Trigger Telemetry
-                                                + chatStatus / shouldTerminate / alert            (ZERO chat text, ZERO user IDs)
+                       ├── Critical Trigger / Hard Block ──────▶ Arbitrator (BLOCK/ESCALATE, $0 LLM audit)
+                       ├── Tier 1 Titan V2 Embeddings (~25ms) ─▶ Green Fast-Pass (0 Security Team tokens)
+                       └── Triggered / Out-of-Scope / strict ──▶ Security Team Agent ──▶ Arbitrator
+                                                                                            │
+                                                                     ┌──────────────────────┴───────────────────────┐
+                                                                     ▼                                              ▼
+                                                       Verified Reply / SSE Stream                     Anonymous Trigger Telemetry
+                                                    + chatStatus / shouldTerminate / alert            (ZERO chat text, ZERO user IDs)
 ```
 
-## Key Capabilities
+## Why Organizations Use Brave New Agent
 
-- **Zero Chat Storage & 100% Anonymous End-Users:** BNA never writes user prompts, replies, or user IDs to disk, databases, or logs. Per-chat flow control (`active` → `monitoring` → `paused_for_review` → `terminated`) lives strictly in ephemeral RAM keyed by a random `chatSessionId`. When a chat should terminate (`shouldTerminate: true`), BNA passes a sanitized `alert` back to your app, which owns user identity and enforcement.
-- **Customizable Triggers & Adaptive Token Efficiency:** Configure custom keyword/regex triggers (`low`, `medium`, `high`, `critical`) per turn alongside built-in URL allowlists, canary/secret filters, and PII echo blockers. Opt into `auditPolicy: "adaptive_triggers"` to skip the Security Team LLM on clean turns (`0` Red-Team tokens) while keeping `strict_sync` fail-closed mode available for regulated workloads.
-- **Best-in-Class Audited Streaming (`POST /v1/turn/stream`):** Streams live timestamped stage telemetry (`grounding` → `thinking` → `auditing` → `verified`) and verified text chunks over SSE — guaranteeing unverified or unsafe tokens never flash on screen.
-- **Standalone Customer Chat UX (`<bna-chat>`):** Zero-dependency Shadow-DOM Web Component served at `/widget/bna-chat.js` (and previewable at `/embed`) with expandable thinking timelines, timestamps, starter chips, light/dark themes, and automatic termination handling.
-- **Multi-Provider Inference + Prompt Caching:** Runs on **AWS Bedrock** (`Converse` / `ConverseStream` with automatic `cachePoint` prompt caching), **Anthropic API**, or **local Ollama**.
-- **Built-in COGS, Margin & Stripe Billing Dashboard:** Tracks exact per-client token COGS (including `0.10×` cache reads / `1.25×` cache writes), billable margin, Stripe Billing Meters, and anonymous Trigger Telemetry at `/dashboard`.
+- **Strict Protocol & Procedure Adherence:** Define your organization's approved excerpts, capability facts, allowed URLs, policy rules, and custom **Triggers** (`low` / `medium` / `high` / `critical`) so AI agents never hallucinate unauthorized refunds, unannounced roadmaps, off-topic advice, or unverified links.
+- **Zero Chat Storage & 100% Anonymous End-Users:** BNA never stores user prompts, replies, or user IDs to disk, databases, or logs. Per-chat flow control (`active` → `monitoring` → `paused_for_review` → `terminated`) lives strictly in ephemeral RAM keyed by a random `chatSessionId`. When a chat should terminate (`shouldTerminate: true`), BNA passes a sanitized `alert` back to your app, which owns user identity and enforcement.
+- **Real-Time Scale at Low Cost:** Cascading **Tier 0 static triggers (`<1 ms`, `$0`) → Tier 1 Amazon Titan V2 embeddings (`~25–120 ms`, `$0.003/1K`) → Selective Security Team LLM** plus automatic Bedrock Prompt Caching (`cachePoint`) and Top-K excerpt retrieval cut token COGS by 50–80%+ — running from **`$0.07–$0.15 / 1,000 turns`** on AWS Bedrock Nova (`BNA_MODEL_TIER=testing`) up to Claude Haiku 4.5 (`value`) and Sonnet 4.6 (`premium`).
+- **Audited SSE Streaming (`POST /v1/turn/stream`):** Streams live timestamped stage telemetry (`grounding` → `thinking` → `auditing` → `verified`) and verified text chunks over SSE — guaranteeing unverified or unsafe tokens never flash on screen.
+- **Standalone Customer Chat UX (`<bna-chat>`):** MIT-licensed, zero-dependency Shadow-DOM Web Component served at `/widget/bna-chat.js` (and previewable at `/embed`) with expandable thinking timelines, timestamps, starter chips, light/dark themes, and automatic termination handling.
+- **Built-in COGS, Margin & Anonymous Trigger Dashboard:** Tracks exact per-client token COGS (including `0.10×` cache reads / `1.25×` cache writes & Titan V2 embeddings), billable margin, Stripe Billing Meters, and anonymous Trigger Telemetry at `/dashboard`.
 
 ## Quickstart
 
