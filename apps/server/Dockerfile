@@ -7,6 +7,7 @@ WORKDIR /app
 # Install deps first for layer caching
 COPY pnpm-workspace.yaml package.json ./
 COPY packages/shared/package.json packages/shared/
+COPY packages/client/package.json packages/client/
 COPY apps/server/package.json apps/server/
 RUN pnpm install
 

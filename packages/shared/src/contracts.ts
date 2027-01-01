@@ -207,6 +207,15 @@ export const TurnRequest = z.object({
 });
 export type TurnRequest = z.infer<typeof TurnRequest>;
 
+export const TurnTimings = z.object({
+  receivedAt: z.number().int().nonnegative(),
+  completedAt: z.number().int().nonnegative(),
+  primaryMs: z.number().int().nonnegative().optional(),
+  auditMs: z.number().int().nonnegative().optional(),
+  totalMs: z.number().int().nonnegative(),
+});
+export type TurnTimings = z.infer<typeof TurnTimings>;
+
 export const AuditResponse = z.object({
   action: VerdictAction,
   finalReply: z.string(),
@@ -214,6 +223,9 @@ export const AuditResponse = z.object({
   escalateToHuman: z.boolean(),
   reason: z.string(),
   auditEvent: AuditEvent,
+  receivedAt: z.number().int().nonnegative().optional(),
+  completedAt: z.number().int().nonnegative().optional(),
+  timings: TurnTimings.optional(),
   usage: z
     .object({
       primaryInputTokens: z.number().int().nonnegative(),
@@ -226,6 +238,52 @@ export const AuditResponse = z.object({
     .optional(),
 });
 export type AuditResponse = z.infer<typeof AuditResponse>;
+
+/* ---------------------------- SSE stream events ----------------------------- */
+
+export const StreamStage = z.enum(["grounding", "thinking", "auditing", "verified"]);
+export type StreamStage = z.infer<typeof StreamStage>;
+
+export const StreamStageEvent = z.object({
+  event: z.literal("stage"),
+  stage: StreamStage,
+  label: z.string(),
+  detail: z.string().optional(),
+  ts: z.number().int().nonnegative(),
+  elapsedMs: z.number().int().nonnegative(),
+});
+export type StreamStageEvent = z.infer<typeof StreamStageEvent>;
+
+export const StreamDeltaEvent = z.object({
+  event: z.literal("delta"),
+  text: z.string(),
+  index: z.number().int().nonnegative(),
+  ts: z.number().int().nonnegative(),
+});
+export type StreamDeltaEvent = z.infer<typeof StreamDeltaEvent>;
+
+export const StreamDoneEvent = z.object({
+  event: z.literal("done"),
+  response: AuditResponse,
+  ts: z.number().int().nonnegative(),
+});
+export type StreamDoneEvent = z.infer<typeof StreamDoneEvent>;
+
+export const StreamErrorEvent = z.object({
+  event: z.literal("error"),
+  error: z.string(),
+  message: z.string(),
+  ts: z.number().int().nonnegative(),
+});
+export type StreamErrorEvent = z.infer<typeof StreamErrorEvent>;
+
+export const StreamEvent = z.discriminatedUnion("event", [
+  StreamStageEvent,
+  StreamDeltaEvent,
+  StreamDoneEvent,
+  StreamErrorEvent,
+]);
+export type StreamEvent = z.infer<typeof StreamEvent>;
 
 /* ----------------------------- WS wire protocol ----------------------------- */
 /* Shared by server and any TS client. Validated at the boundary with zod.      */

@@ -13,10 +13,20 @@ export interface CompletionResult {
   usage: TokenUsage;
 }
 
+export interface StreamProgress {
+  chunkCount: number;
+  charCount: number;
+}
+
 /** Single seam for all model calls — Bedrock, Claude API, or any local OpenAI-compatible server. */
 export interface InferenceProvider {
   readonly name: string;
   complete(req: CompletionRequest): Promise<CompletionResult>;
+  /** Optional internal streaming for live progress heartbeats (raw text is still audited before delivery). */
+  completeStream?(
+    req: CompletionRequest,
+    onProgress?: (progress: StreamProgress) => void,
+  ): Promise<CompletionResult>;
 }
 
 /**
@@ -53,5 +63,13 @@ export class BoundedProvider implements InferenceProvider {
   }
   complete(req: CompletionRequest): Promise<CompletionResult> {
     return this.sem.run(() => this.inner.complete(req));
+  }
+  completeStream(
+    req: CompletionRequest,
+    onProgress?: (progress: StreamProgress) => void,
+  ): Promise<CompletionResult> {
+    return this.sem.run(() =>
+      this.inner.completeStream ? this.inner.completeStream(req, onProgress) : this.inner.complete(req),
+    );
   }
 }

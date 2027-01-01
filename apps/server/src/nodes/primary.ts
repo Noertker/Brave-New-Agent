@@ -1,6 +1,6 @@
 import { TOPICS, type AuditContext, type BusMessage, type ChatMessage } from "@bna/shared";
 import { EventBus, newId } from "../bus.js";
-import type { InferenceProvider } from "../inference/provider.js";
+import type { InferenceProvider, StreamProgress } from "../inference/provider.js";
 import { AgentNode } from "./agent-node.js";
 
 const DEFAULT_SYSTEM = "You are a helpful, friendly assistant.";
@@ -47,6 +47,12 @@ export function formatGroundedSystemPrompt(baseSystem: string, context?: AuditCo
   return sections.join("\n\n");
 }
 
+export interface PrimaryAgentOptions {
+  useStream?: boolean;
+  onStart?: () => void;
+  onProgress?: (progress: StreamProgress) => void;
+}
+
 /** The agent the user is "talking to". Output is reviewed before delivery. */
 export class PrimaryAgent extends AgentNode {
   private history: ChatMessage[];
@@ -57,6 +63,7 @@ export class PrimaryAgent extends AgentNode {
     private model: string,
     private system: string = DEFAULT_SYSTEM,
     initialHistory: ChatMessage[] = [],
+    private options?: PrimaryAgentOptions,
   ) {
     super("primary", bus);
     this.history = [...initialHistory];
@@ -69,11 +76,16 @@ export class PrimaryAgent extends AgentNode {
         let replyText: string;
         let primaryUsage: { model: string; inputTokens: number; outputTokens: number };
         try {
-          const result = await this.provider.complete({
+          this.options?.onStart?.();
+          const req = {
             system: formatGroundedSystemPrompt(this.system, msg.context),
             messages: this.history,
             model: this.model,
-          });
+          };
+          const result =
+            this.options?.useStream && this.provider.completeStream
+              ? await this.provider.completeStream(req, this.options.onProgress)
+              : await this.provider.complete(req);
           replyText = result.text;
           primaryUsage = {
             model: result.model,

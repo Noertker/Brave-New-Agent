@@ -18,9 +18,10 @@ import {
 import { JsonlUsageStore } from "./billing/store.js";
 import type { Config } from "./config.js";
 import { renderDashboardHtml } from "./dashboard.js";
-import { runAudit, runTurn } from "./pipeline.js";
+import { chunkVerifiedText, runAudit, runTurn } from "./pipeline.js";
 import { renderPlaygroundHtml } from "./playground.js";
 import { Session } from "./session.js";
+import { renderChatWidgetJs, renderEmbedPageHtml } from "./widget.js";
 
 function parseOptionalNumber(raw: unknown): number | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
@@ -71,6 +72,19 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     return true;
   }
 
+  app.addHook("onRequest", async (request, reply) => {
+    const origin = request.headers.origin;
+    if (origin) {
+      reply.header("access-control-allow-origin", origin);
+      reply.header("vary", "Origin");
+      reply.header("access-control-allow-headers", "Authorization, Content-Type, X-Api-Key");
+      reply.header("access-control-allow-methods", "GET, POST, OPTIONS");
+    }
+    if (request.method === "OPTIONS") {
+      return reply.code(204).send();
+    }
+  });
+
   app.get("/health", async () => ({
     ok: true,
     provider: resolvedCfg.provider.name,
@@ -85,6 +99,18 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
 
   app.get("/playground", async (_request, reply) => {
     reply.type("text/html; charset=utf-8").send(renderPlaygroundHtml());
+  });
+
+  app.get("/embed", async (_request, reply) => {
+    reply.type("text/html; charset=utf-8").send(renderEmbedPageHtml());
+  });
+
+  app.get("/widget/bna-chat.js", async (_request, reply) => {
+    reply
+      .header("access-control-allow-origin", "*")
+      .header("cache-control", "public, max-age=300")
+      .type("application/javascript; charset=utf-8")
+      .send(renderChatWidgetJs());
   });
 
   app.get("/v1/admin/usage", async (request, reply) => {
@@ -174,6 +200,98 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       return reply.code(403).send({ error: "template_not_allowed", templateId: template.id });
     }
     return runTurn(resolvedCfg, parsed.data, template, client);
+  });
+
+  app.post("/v1/turn/stream", async (request, reply) => {
+    const client = authenticateHttp(request, reply);
+    if (!client) return;
+    if (!enforceRateLimit(client, reply)) return;
+
+    const parsed = TurnRequest.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: "invalid_request",
+        details: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
+      });
+    }
+    const template = getTemplate(parsed.data.templateId);
+    if (!template) {
+      return reply.code(400).send({ error: "unknown_template", templateId: parsed.data.templateId });
+    }
+    if (!isTemplateAllowed(client.allowedTemplates, template.id)) {
+      return reply.code(403).send({ error: "template_not_allowed", templateId: template.id });
+    }
+
+    const origin = request.headers.origin;
+    reply.hijack();
+    const raw = reply.raw;
+    const headers: Record<string, string> = {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    };
+    if (origin) {
+      headers["Access-Control-Allow-Origin"] = origin;
+      headers["Vary"] = "Origin";
+    }
+    raw.writeHead(200, headers);
+    raw.flushHeaders?.();
+
+    let closed = false;
+    request.raw.on("close", () => {
+      closed = true;
+    });
+
+    const writeSse = (event: string, payload: unknown) => {
+      if (closed || raw.writableEnded) return;
+      raw.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const response = await runTurn(resolvedCfg, parsed.data, template, client, {
+        onStage: (stage, label, elapsedMs, detail) => {
+          writeSse("stage", {
+            event: "stage",
+            stage,
+            label,
+            detail,
+            ts: Date.now(),
+            elapsedMs,
+          });
+        },
+      });
+
+      const chunks = chunkVerifiedText(response.finalReply, 4);
+      for (let i = 0; i < chunks.length; i++) {
+        if (closed) break;
+        writeSse("delta", {
+          event: "delta",
+          text: chunks[i],
+          index: i,
+          ts: Date.now(),
+        });
+      }
+
+      writeSse("done", {
+        event: "done",
+        response,
+        ts: Date.now(),
+      });
+    } catch (err) {
+      const now = Date.now();
+      writeSse("error", {
+        event: "error",
+        error: "stream_failed",
+        message: template.safeFallback,
+        ts: now,
+      });
+      if (err instanceof Error) {
+        app.log.error(`turn stream error: ${err.message}`);
+      }
+    } finally {
+      if (!raw.writableEnded) raw.end();
+    }
   });
 
   app.register(async (f) => {
