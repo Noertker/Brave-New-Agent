@@ -41,6 +41,7 @@ export interface UsageDashboardSummary {
     flagged: number;
     terminatedChats: number;
     skippedGreenTurns: number;
+    asyncDelayedReviews: number;
     stripeReportedCount: number;
   };
   topTriggers: TriggerTelemetryStat[];
@@ -139,6 +140,7 @@ export class JsonlUsageStore implements UsageStore {
     let flagged = 0;
     let terminatedChats = 0;
     let skippedGreenTurns = 0;
+    let asyncDelayedReviews = 0;
     let stripeReportedCount = 0;
     const triggerCounts = new Map<string, number>();
 
@@ -158,6 +160,7 @@ export class JsonlUsageStore implements UsageStore {
       if (r.action === "FLAG") flagged += 1;
       if (r.shouldTerminate) terminatedChats += 1;
       if (r.reviewMode === "skipped_green") skippedGreenTurns += 1;
+      if (r.auditOrigin === "async_delayed") asyncDelayedReviews += 1;
       if (r.stripeReported) stripeReportedCount += 1;
       for (const tid of r.triggeredIds ?? []) {
         triggerCounts.set(tid, (triggerCounts.get(tid) ?? 0) + 1);
@@ -227,6 +230,7 @@ export class JsonlUsageStore implements UsageStore {
         flagged,
         terminatedChats,
         skippedGreenTurns,
+        asyncDelayedReviews,
         stripeReportedCount,
       },
       topTriggers,

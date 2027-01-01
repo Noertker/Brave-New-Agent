@@ -27,12 +27,23 @@ export const AuditPolicy = z.enum([
 ]);
 export type AuditPolicy = z.infer<typeof AuditPolicy>;
 
+export const AsyncReviewVerdict = z.object({
+  riskState: z.enum(["normal", "elevated", "terminate"]),
+  action: z.enum(["PASS", "FLAG", "ESCALATE"]),
+  category: z.string().min(1).max(64),
+  reason: z.string().min(1).max(160),
+});
+export type AsyncReviewVerdict = z.infer<typeof AsyncReviewVerdict>;
+
 export const EmbeddingRouteSummary = z.object({
   decision: z.enum(["fast_pass", "escalate_sync", "timeout_fail_closed"]),
   shadowMode: z.boolean(),
   scopeScore: z.number().optional(),
+  userScopeScore: z.number().optional(),
+  replyScopeScore: z.number().optional(),
   riskScore: z.number().optional(),
   driftScore: z.number().optional(),
+  asyncReviewQueued: z.boolean().optional(),
   embeddingTokens: z.number().int().nonnegative(),
   latencyMs: z.number().int().nonnegative(),
 });

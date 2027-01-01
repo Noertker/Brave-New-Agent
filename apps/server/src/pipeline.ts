@@ -292,7 +292,10 @@ export async function runTurn(
   const userPreTriggers = evaluateStaticTriggers(req.userMessage, "", template, fullContext);
   if (userPreTriggers.highestSeverity === "critical") {
     const now = Date.now();
-    if (chatSessionId) cfg.chatStateStore?.terminate(chatSessionId, "critical");
+    if (chatSessionId) {
+      cfg.chatStateStore?.terminate(chatSessionId, "critical");
+      cfg.asyncReviewer?.wipeChat(chatSessionId);
+    }
     const triggeredIds = userPreTriggers.matches.map((m) => m.triggerId);
     const auditEvent: AuditEvent = {
       id: newId(),
@@ -461,6 +464,18 @@ export async function runTurn(
           if (chatSessionId && embEval.userVector) {
             cfg.chatStateStore?.appendEmbedding(chatSessionId, embEval.userVector);
           }
+          if (embEval.userVector) {
+            cfg.topicClusterStore?.observe({
+              templateId: template.id,
+              vector: embEval.userVector,
+              userScopeScore: embEval.summary.userScopeScore,
+              riskScore: embEval.summary.riskScore,
+              offTopic: embEval.triggers.some(
+                (t) => t.triggerId === "embedding_user_off_topic" || t.triggerId === "embedding_out_of_scope",
+              ),
+              hadTrigger: embEval.triggers.length > 0 || evaluated.matches.length > 0,
+            });
+          }
           if (embEval.triggers.length > 0) {
             turnTriggers = [...turnTriggers, ...embEval.triggers];
             highestTurnSeverity = highestSeverityOf(turnTriggers);
@@ -527,14 +542,14 @@ export async function runTurn(
         shouldTerminate = true;
         if (chatSessionId) {
           cfg.chatStateStore?.terminate(chatSessionId, highestTurnSeverity ?? "high");
+          cfg.asyncReviewer?.wipeChat(chatSessionId);
         }
       } else if (
         finalAction === "BLOCK" ||
         finalAction === "MODIFY" ||
         finalAction === "FLAG" ||
         highestTurnSeverity === "high" ||
-        highestTurnSeverity === "medium" ||
-        highestTurnSeverity === "low"
+        highestTurnSeverity === "medium"
       ) {
         nextChatStatus = "monitoring";
         if (chatSessionId) {
@@ -544,6 +559,7 @@ export async function runTurn(
         // Keep monitoring until cleared or expired
         nextChatStatus = "monitoring";
       } else {
+        // Stay active on clean or low-severity fast-pass turns (low-severity queues Tier 3 async review!)
         nextChatStatus = "active";
         if (chatSessionId) {
           cfg.chatStateStore?.setStatus(chatSessionId, "active");
@@ -630,6 +646,35 @@ export async function runTurn(
   if (!capturedAudit || !capturedOut) {
     throw new Error("turn pipeline completed without producing a verdict");
   }
+
+  // Tier 3 Delayed Async Security Team Review:
+  // Enqueue fire-and-forget when a low-severity trigger (e.g. embedding_user_off_topic / drift / custom low trigger)
+  // or async_audit policy ran on a fast-passed active chat (0ms UX delay; RAM text wiped immediately after review!).
+  const shouldQueueAsync =
+    Boolean(chatSessionId) &&
+    !shouldTerminate &&
+    (reviewMode as ReviewMode) === "skipped_green" &&
+    (highestTurnSeverity === "low" || auditPolicy === "async_audit");
+  if (shouldQueueAsync && chatSessionId && cfg.asyncReviewer) {
+    const deliveredReply =
+      capturedOut.type === "output" || capturedOut.type === "flagged" ? capturedOut.content : "";
+    cfg.asyncReviewer.enqueue({
+      chatSessionId,
+      clientId: client?.clientId ?? "anonymous",
+      client,
+      template,
+      traceId: req.traceId,
+      ephemeralUserMessage: req.userMessage,
+      ephemeralReply: deliveredReply,
+      triggers: turnTriggers,
+      policyRules: effectiveContext.policyRules,
+      ts: Date.now(),
+    });
+    if (embeddingRouting) {
+      embeddingRouting = { ...embeddingRouting, asyncReviewQueued: true };
+    }
+  }
+
   const completedAt = Date.now();
   return toAuditResponse(
     capturedOut,

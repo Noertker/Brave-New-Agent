@@ -1,3 +1,4 @@
+import { AsyncReviewCoordinator } from "./async-reviewer.js";
 import { parseApiKeysEnv, type AuthConfig } from "./auth.js";
 import { JsonlUsageStore, type UsageStore } from "./billing/store.js";
 import {
@@ -10,6 +11,7 @@ import { BedrockProvider } from "./inference/bedrock.js";
 import { BedrockEmbeddingProvider, type EmbeddingProvider } from "./inference/embeddings.js";
 import { OpenAICompatProvider } from "./inference/openai-compat.js";
 import { BoundedProvider, Semaphore, type InferenceProvider } from "./inference/provider.js";
+import { AnonymousTopicClusterStore } from "./router/topic-clusters.js";
 
 export type ModelTier = "testing" | "value" | "premium";
 
@@ -23,6 +25,9 @@ export interface Config {
   usageStore?: UsageStore;
   stripeReporter?: StripeMeterReporter;
   chatStateStore?: AnonymousChatStateStore;
+  asyncReviewer?: AsyncReviewCoordinator;
+  topicClusterStore?: AnonymousTopicClusterStore;
+  alertWebhookUrl?: string;
 }
 
 export function resolveBedrockTierModels(tier?: string): { primary: string; redTeam: string } {
@@ -110,6 +115,7 @@ export function loadConfig(): Config {
     redTeamModel,
     provider: new BoundedProvider(base, sem),
     embeddingProvider,
+    alertWebhookUrl: process.env.BNA_ALERT_WEBHOOK_URL?.trim() || undefined,
     auth: {
       apiKeys,
       allowUnauthenticated: !isProd || allowSidecar,

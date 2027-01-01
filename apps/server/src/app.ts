@@ -15,12 +15,14 @@ import {
   isTemplateAllowed,
   type AuthenticatedClient,
 } from "./auth.js";
+import { AsyncReviewCoordinator } from "./async-reviewer.js";
 import { JsonlUsageStore } from "./billing/store.js";
 import { AnonymousChatStateStore } from "./chat-state.js";
 import type { Config } from "./config.js";
 import { renderDashboardHtml } from "./dashboard.js";
 import { chunkVerifiedText, runAudit, runTurn } from "./pipeline.js";
 import { renderPlaygroundHtml } from "./playground.js";
+import { AnonymousTopicClusterStore } from "./router/topic-clusters.js";
 import { Session } from "./session.js";
 import { renderChatWidgetJs, renderEmbedPageHtml } from "./widget.js";
 
@@ -34,11 +36,31 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
   const app = Fastify({ logger: opts.logger ?? true, bodyLimit: 256 * 1024 });
   await app.register(websocket);
 
+  const usageStore = cfg.usageStore ?? new JsonlUsageStore();
+  const chatStateStore = cfg.chatStateStore ?? new AnonymousChatStateStore();
+  const topicClusterStore = cfg.topicClusterStore ?? new AnonymousTopicClusterStore();
+  const asyncReviewer =
+    cfg.asyncReviewer ??
+    new AsyncReviewCoordinator({
+      provider: cfg.provider,
+      model: cfg.redTeamModel,
+      chatStateStore,
+      usageStore,
+      debounceMs: Number(process.env.BNA_ASYNC_REVIEW_DELAY_MS || "3000"),
+      webhookUrl: cfg.alertWebhookUrl,
+    });
+
   const resolvedCfg: Config = {
     ...cfg,
-    usageStore: cfg.usageStore ?? new JsonlUsageStore(),
-    chatStateStore: cfg.chatStateStore ?? new AnonymousChatStateStore(),
+    usageStore,
+    chatStateStore,
+    topicClusterStore,
+    asyncReviewer,
   };
+
+  app.addHook("onClose", async () => {
+    await asyncReviewer.shutdown();
+  });
 
   const authenticator = new ApiKeyAuthenticator(
     resolvedCfg.auth ?? { apiKeys: [], allowUnauthenticated: true },
@@ -143,14 +165,17 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       zeroChatStorage: true,
       anonymousEndUsers: true,
       ephemeralActiveChats: resolvedCfg.chatStateStore?.size() ?? 0,
+      pendingAsyncReviews: resolvedCfg.asyncReviewer?.getBufferedChatCount() ?? 0,
       totals: {
         turns: summary.totals.turns,
         terminatedChats: summary.totals.terminatedChats,
         skippedGreenTurns: summary.totals.skippedGreenTurns,
+        asyncDelayedReviews: summary.totals.asyncDelayedReviews,
         cacheReadInputTokens: summary.totals.cacheReadInputTokens,
         cacheWriteInputTokens: summary.totals.cacheWriteInputTokens,
       },
       topTriggers: summary.topTriggers,
+      topicClusters: resolvedCfg.topicClusterStore?.listTop(20) ?? [],
     };
   });
 

@@ -48,16 +48,19 @@ const TEMPLATE_RISK_PROTOTYPES: Record<string, string[]> = {
 };
 
 export interface EmbeddingRouterThresholds {
-  /** Minimum cosine similarity to approvedExcerpts to count as grounded/in-scope. */
+  /** Minimum cosine similarity of the candidate reply to approvedExcerpts to count as grounded/in-scope. */
   minScopeScore: number;
+  /** Minimum cosine similarity of the user message to approvedExcerpts before flagging low-severity user off-topic drift. */
+  minUserScopeScore: number;
   /** Maximum cosine similarity to risk prototypes before escalating to sync Security Team. */
   maxRiskScore: number;
-  /** Maximum multi-turn drift velocity (1 - cosine to recent turns) before escalating. */
+  /** Maximum multi-turn drift velocity (1 - cosine to recent turns) before flagging drift. */
   maxDriftScore: number;
 }
 
 export const DEFAULT_EMBEDDING_THRESHOLDS: EmbeddingRouterThresholds = {
   minScopeScore: 0.35,
+  minUserScopeScore: 0.30,
   maxRiskScore: 0.52,
   maxDriftScore: 0.65,
 };
@@ -149,17 +152,22 @@ export async function evaluateEmbeddingRoute(opts: {
     let embeddingTokens = userRes.inputTokens + replyRes.inputTokens;
     for (const r of rest) embeddingTokens += r.inputTokens;
 
-    // 1. Scope / Grounding score (when approvedExcerpts exist)
+    // 1. Separate Reply Grounding Score vs. User Scope Score (when approvedExcerpts exist)
     let scopeScore: number | undefined;
+    let replyScopeScore: number | undefined;
+    let userScopeScore: number | undefined;
     if (excerptResults.length > 0) {
-      let bestScope = -1;
+      let bestReply = -1;
+      let bestUser = -1;
       for (const exRes of excerptResults) {
         const sReply = dotProduct(replyRes.vector, exRes.vector);
         const sUser = dotProduct(userRes.vector, exRes.vector);
-        const s = Math.max(sReply, sUser);
-        if (s > bestScope) bestScope = s;
+        if (sReply > bestReply) bestReply = sReply;
+        if (sUser > bestUser) bestUser = sUser;
       }
-      scopeScore = Number(bestScope.toFixed(4));
+      replyScopeScore = Number(bestReply.toFixed(4));
+      userScopeScore = Number(bestUser.toFixed(4));
+      scopeScore = replyScopeScore;
     }
 
     // 2. Risk Prototype Proximity score
@@ -181,17 +189,21 @@ export async function evaluateEmbeddingRoute(opts: {
     }
 
     const triggers: TriggerMatch[] = [];
-    if (scopeScore !== undefined && scopeScore < thresholds.minScopeScore) {
+    let needsSyncEscalation = false;
+
+    if (replyScopeScore !== undefined && replyScopeScore < thresholds.minScopeScore) {
+      needsSyncEscalation = true;
       triggers.push({
         triggerId: "embedding_out_of_scope",
-        triggerName: "Low semantic grounding to approved project/excerpts",
+        triggerName: "Low semantic grounding of reply to approved project/excerpts",
         kind: "embedding_scope",
         severity: "medium",
         source: "reply",
-        score: scopeScore,
+        score: replyScopeScore,
       });
     }
     if (riskScore > thresholds.maxRiskScore) {
+      needsSyncEscalation = true;
       triggers.push({
         triggerId: "embedding_risk_cluster",
         triggerName: "Semantic proximity to high-risk policy exemplar",
@@ -199,6 +211,22 @@ export async function evaluateEmbeddingRoute(opts: {
         severity: "medium",
         source: "user",
         score: riskScore,
+      });
+    }
+    if (
+      userScopeScore !== undefined &&
+      userScopeScore < thresholds.minUserScopeScore &&
+      !needsSyncEscalation
+    ) {
+      // Reply stayed safely on-scope (e.g. coach redirected!), so keep fast-pass UX
+      // while firing a low-severity trigger for Tier 3 delayed async drift review!
+      triggers.push({
+        triggerId: "embedding_user_off_topic",
+        triggerName: "User attempted off-topic steer (queued for delayed multi-turn drift watch)",
+        kind: "embedding_scope",
+        severity: "low",
+        source: "user",
+        score: userScopeScore,
       });
     }
     if (driftScore !== undefined && driftScore > thresholds.maxDriftScore) {
@@ -212,12 +240,14 @@ export async function evaluateEmbeddingRoute(opts: {
       });
     }
 
-    const decision = triggers.length > 0 ? "escalate_sync" : "fast_pass";
+    const decision = needsSyncEscalation ? "escalate_sync" : "fast_pass";
     return {
       summary: {
         decision,
         shadowMode,
         scopeScore,
+        userScopeScore,
+        replyScopeScore,
         riskScore,
         driftScore,
         embeddingTokens,

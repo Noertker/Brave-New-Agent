@@ -87,6 +87,8 @@ See [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md) for full licensing and zer
 
 ## Documentation
 
+- [TRUST_AND_SAFETY.md](TRUST_AND_SAFETY.md) — Verifiable alignment with IEEE CertifAIEd, OWASP LLM Top 10 & COPPA
+- [SECURITY.md](SECURITY.md) — Zero Chat Storage & Anonymous End-User privacy model
 - [docs/AWS_BEDROCK_DEPLOY.md](docs/AWS_BEDROCK_DEPLOY.md) — Deploying on AWS Bedrock + ECS Fargate via SST v4 (`$0` NAT Gateway)
 - [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md) — Live latency, safety & token COGS benchmarks
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Event-bus pipeline design
