@@ -1,6 +1,7 @@
 import { SessionTemplate, resolveInheritedTemplate } from "@bna/shared";
 import { AsyncReviewCoordinator } from "./async-reviewer.js";
 import { parseApiKeysEnv, type AuthConfig } from "./auth.js";
+import { DynamoUsageStore } from "./billing/dynamo-store.js";
 import { JsonlUsageStore, type UsageStore } from "./billing/store.js";
 import {
   StripeMeterReporter,
@@ -129,8 +130,14 @@ export function loadConfig(): Config {
     );
   }
 
+  const dynamoUsageTable = process.env.BNA_USAGE_DYNAMO_TABLE?.trim();
   const usageStorePath = process.env.BNA_USAGE_STORE_PATH?.trim() || "./data/usage.jsonl";
-  const usageStore = new JsonlUsageStore(usageStorePath);
+  const usageStore: UsageStore = dynamoUsageTable
+    ? new DynamoUsageStore({
+        tableName: dynamoUsageTable,
+        region: process.env.AWS_REGION || process.env.BEDROCK_REGION || "us-east-1",
+      })
+    : new JsonlUsageStore(usageStorePath);
 
   let stripeReporter: StripeMeterReporter | undefined;
   const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();

@@ -20,6 +20,9 @@ importers:
       '@aws-sdk/client-bedrock-runtime':
         specifier: ^3.1199.0
         version: 3.1199.0
+      '@aws-sdk/client-dynamodb':
+        specifier: ^3.1200.0
+        version: 3.1200.0
       '@bna/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -70,6 +73,10 @@ packages:
 
   '@aws-sdk/client-bedrock-runtime@3.1199.0':
     resolution: {integrity: sha512-IlbC5rsdeTFAZd1lNI+jjSUdfhRU/XEzf6SQ9swgjHsIScH0CxZVRyBWYx1b91+euk2shoTYz7P1DdfTbnGaqw==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-dynamodb@3.1200.0':
+    resolution: {integrity: sha512-5fyYLu1VXcKPyCaDvfKH9IqvPUPe0NIIFzD6NpHazAAGHTDdon7NaLTa6ANkYJWMrWeVX18kccY3F6tK1EwKfg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-lambda@3.1200.0':
@@ -148,8 +155,20 @@ packages:
     resolution: {integrity: sha512-nzqAsxHTD9drZhWQ1ByTzZnY37CyJXZUaCkLEYhqy+quVekqWhtA8d6A97qbqnBr5lAH9XUpG0aBqfzJzhfFpA==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/dynamodb-codec@3.973.70':
+    resolution: {integrity: sha512-Jkf66sXs1QTtRXlx/IQszb2h51jIJnIZWES0szNtOP5HDef36lo+l/gyvckRTFymyl/MPop0t8y1H1qLi0w1gg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/endpoint-cache@3.972.11':
+    resolution: {integrity: sha512-8q1ICxcDjHId3bBryuu/j+1L9y5/3uQnwzLDt5j2ElcjZSoWmFtymdJy7OjLrluSMe0Z4mq5bcH4fxBXvlEHfw==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/eventstream-handler-node@3.972.47':
     resolution: {integrity: sha512-NzjG698Z1d2REMIW6pAYFseu1vdT8Qqt0/GEVgMAIJ5jTacRqGYDOfyCn+Oagf/dfb9xZ8sBIm3ffEZwYYGQPA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/middleware-endpoint-discovery@3.972.44':
+    resolution: {integrity: sha512-6rw7NnXFi9tbAGwXkzbF/ujYzCgvsm1Gyj280zI7sKgMkrFPO2KcAetIkc98kKDKUeDYKFjChpohuWR88QPPxQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/middleware-eventstream@3.972.43':
@@ -618,6 +637,9 @@ packages:
     resolution: {integrity: sha512-ZDY+bPm5zTTF+YpCrAU9nK0UgICYPT0QtT1NZWFv4s++TNkcgVaT0g6+4R2uI4MjQjzysHB1zxuWL50hzaeXiw==}
     engines: {node: '>= 0.6'}
 
+  mnemonist@0.38.3:
+    resolution: {integrity: sha512-2K9QYubXx/NAjv4VLq1d1Ly8pWNC5L3BrixtdkyTegXWJIqY+zLNDhhX/A+ZwWt70tB1S8H4BE8FLYEFyNoOBw==}
+
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
 
@@ -638,6 +660,9 @@ packages:
   object-hash@2.2.0:
     resolution: {integrity: sha512-gScRMn0bS5fH+IuwyIFgnh9zBdo4DV+6GhygmWM9HyNJSgS0hScp1f5vjtm7oIIOiT9trXrShAkLFSc2IqKNgw==}
     engines: {node: '>= 6'}
+
+  obliterator@1.6.1:
+    resolution: {integrity: sha512-9WXswnqINnnhOG/5SLimUlzuU1hFJUc8zkwyD59Sd+dPOMf05PmnYG/d6Q7HZ+KmgkZJa1PxRso6QdM3sTNHig==}
 
   oidc-token-hash@5.2.0:
     resolution: {integrity: sha512-6gj2m8cJZ+iSW8bm0FXdGF0YhIQbKrfP4yWTNzxc31U6MOjfEmB1rHvlYvxI1B7t7BCi1F2vYTT6YhtQRG4hxw==}
@@ -874,6 +899,19 @@ snapshots:
       '@smithy/types': 4.22.0
       tslib: 2.9.1
 
+  '@aws-sdk/client-dynamodb@3.1200.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.5
+      '@aws-sdk/credential-provider-node': 3.973.5
+      '@aws-sdk/dynamodb-codec': 3.973.70
+      '@aws-sdk/middleware-endpoint-discovery': 3.972.44
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/client-lambda@3.1200.0':
     dependencies:
       '@aws-sdk/core': 3.982.5
@@ -1077,8 +1115,28 @@ snapshots:
       '@smithy/types': 4.22.0
       tslib: 2.9.1
 
+  '@aws-sdk/dynamodb-codec@3.973.70':
+    dependencies:
+      '@aws-sdk/core': 3.982.5
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
+  '@aws-sdk/endpoint-cache@3.972.11':
+    dependencies:
+      mnemonist: 0.38.3
+      tslib: 2.9.1
+
   '@aws-sdk/eventstream-handler-node@3.972.47':
     dependencies:
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
+  '@aws-sdk/middleware-endpoint-discovery@3.972.44':
+    dependencies:
+      '@aws-sdk/endpoint-cache': 3.972.11
       '@aws-sdk/types': 3.975.3
       '@smithy/core': 3.44.0
       '@smithy/types': 4.22.0
@@ -1578,6 +1636,10 @@ snapshots:
     dependencies:
       mime-db: 1.52.0
 
+  mnemonist@0.38.3:
+    dependencies:
+      obliterator: 1.6.1
+
   ms@2.1.3: {}
 
   node-domexception@1.0.0: {}
@@ -1587,6 +1649,8 @@ snapshots:
       whatwg-url: 5.0.0
 
   object-hash@2.2.0: {}
+
+  obliterator@1.6.1: {}
 
   oidc-token-hash@5.2.0: {}
 

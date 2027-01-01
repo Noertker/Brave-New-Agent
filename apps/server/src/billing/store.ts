@@ -3,6 +3,12 @@ import { dirname } from "node:path";
 import { UsageRecord, type VerdictAction } from "@bna/shared";
 import { microUsdToUsd } from "./pricing.js";
 
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+const MAX_HOURLY_BUCKETS = 26;
+const MAX_DAILY_BUCKETS = 32;
+export const DEFAULT_MAX_IN_MEMORY_RECORDS = 5_000;
+
 export interface ClientUsageSummary {
   clientId: string;
   stripeCustomerId?: string;
@@ -49,8 +55,13 @@ export interface UsageDashboardSummary {
 }
 
 export interface UsageStore {
+  readonly backendName?: string;
+  init?(): Promise<void>;
+  flush?(): Promise<void>;
   record(entry: UsageRecord): void;
   markStripeReported(id: string): void;
+  /** O(1) per-client rolling spend lookup for daily (24h) and monthly (30d) budget caps. */
+  getClientSpendMicroUsd(clientId: string, window: "daily" | "monthly", nowMs?: number): number;
   summarize(opts?: { sinceTs?: number; untilTs?: number; clientId?: string }): UsageDashboardSummary;
   listRecent(opts?: { limit?: number; clientId?: string }): UsageRecord[];
   toCsv(opts?: { sinceTs?: number; untilTs?: number; clientId?: string }): string;
@@ -69,52 +80,128 @@ function csvCell(value: string | number | boolean | undefined): string {
 }
 
 /**
- * Append-only JSONL usage ledger (or pure in-memory when filePath is omitted).
- * Zero native DB dependencies, durable across restarts, and trivially mountable
- * on EFS/volume or swappable for Postgres/DynamoDB later.
+ * O(1)-time, O(1)-space per-client spend tracker using bounded hourly (24h) and daily (30d)
+ * buckets. Budget cap checks never scan historical UsageRecord arrays.
  */
-export class JsonlUsageStore implements UsageStore {
-  private records: UsageRecord[] = [];
-  private byId = new Map<string, UsageRecord>();
+export class ClientSpendTracker {
+  private readonly hourlyByClient = new Map<string, Map<number, number>>();
+  private readonly dailyByClient = new Map<string, Map<number, number>>();
 
-  constructor(private readonly filePath?: string) {
-    if (filePath && existsSync(filePath)) {
-      const lines = readFileSync(filePath, "utf8").split("\n").filter((l) => l.trim().length > 0);
-      for (const line of lines) {
-        try {
-          const parsed = UsageRecord.parse(JSON.parse(line));
-          const existing = this.byId.get(parsed.id);
-          if (existing) {
-            existing.stripeReported = existing.stripeReported || parsed.stripeReported;
-          } else {
-            this.records.push(parsed);
-            this.byId.set(parsed.id, parsed);
-          }
-        } catch {
-          // Skip corrupted partial line on crash recovery
+  add(clientId: string, ts: number, billableMicroUsd: number, nowMs = Date.now()): void {
+    if (billableMicroUsd <= 0) return;
+    const minMonthlyDay = Math.floor((nowMs - 30 * DAY_MS) / DAY_MS);
+    const dayBucket = Math.floor(ts / DAY_MS);
+    if (dayBucket >= minMonthlyDay) {
+      let dMap = this.dailyByClient.get(clientId);
+      if (!dMap) {
+        dMap = new Map();
+        this.dailyByClient.set(clientId, dMap);
+      }
+      dMap.set(dayBucket, (dMap.get(dayBucket) ?? 0) + billableMicroUsd);
+      if (dMap.size > MAX_DAILY_BUCKETS) {
+        for (const k of dMap.keys()) {
+          if (k < minMonthlyDay) dMap.delete(k);
+        }
+      }
+    }
+
+    const minDailyHour = Math.floor((nowMs - DAY_MS) / HOUR_MS);
+    const hourBucket = Math.floor(ts / HOUR_MS);
+    if (hourBucket >= minDailyHour) {
+      let hMap = this.hourlyByClient.get(clientId);
+      if (!hMap) {
+        hMap = new Map();
+        this.hourlyByClient.set(clientId, hMap);
+      }
+      hMap.set(hourBucket, (hMap.get(hourBucket) ?? 0) + billableMicroUsd);
+      if (hMap.size > MAX_HOURLY_BUCKETS) {
+        for (const k of hMap.keys()) {
+          if (k < minDailyHour) hMap.delete(k);
         }
       }
     }
   }
 
-  record(entry: UsageRecord): void {
-    const copy: UsageRecord = { ...entry };
-    this.records.push(copy);
-    this.byId.set(copy.id, copy);
-    if (this.filePath) {
-      mkdirSync(dirname(this.filePath), { recursive: true });
-      appendFileSync(this.filePath, `${JSON.stringify(copy)}\n`, "utf8");
+  getSpendMicroUsd(clientId: string, window: "daily" | "monthly", nowMs = Date.now()): number {
+    if (window === "daily") {
+      const hMap = this.hourlyByClient.get(clientId);
+      if (!hMap) return 0;
+      const minHour = Math.floor((nowMs - DAY_MS) / HOUR_MS);
+      let sum = 0;
+      for (const [bucket, amt] of hMap.entries()) {
+        if (bucket < minHour) {
+          hMap.delete(bucket);
+        } else {
+          sum += amt;
+        }
+      }
+      return sum;
     }
+
+    const dMap = this.dailyByClient.get(clientId);
+    if (!dMap) return 0;
+    const minDay = Math.floor((nowMs - 30 * DAY_MS) / DAY_MS);
+    let sum = 0;
+    for (const [bucket, amt] of dMap.entries()) {
+      if (bucket < minDay) {
+        dMap.delete(bucket);
+      } else {
+        sum += amt;
+      }
+    }
+    return sum;
+  }
+}
+
+/**
+ * Shared base class implementing bounded in-memory recent-window storage + O(1) per-client
+ * budget counters for both JsonlUsageStore and durable cloud stores (DynamoUsageStore).
+ */
+export abstract class BoundedUsageLedgerBase implements UsageStore {
+  abstract readonly backendName: string;
+  protected records: UsageRecord[] = [];
+  protected byId = new Map<string, UsageRecord>();
+  protected readonly spendTracker = new ClientSpendTracker();
+  protected readonly maxInMemoryRecords: number;
+
+  constructor(maxInMemoryRecords = DEFAULT_MAX_IN_MEMORY_RECORDS) {
+    this.maxInMemoryRecords = Math.max(10, maxInMemoryRecords);
   }
 
-  markStripeReported(id: string): void {
-    const entry = this.byId.get(id);
-    if (!entry || entry.stripeReported) return;
-    entry.stripeReported = true;
-    if (this.filePath) {
-      // Rewrite updated line safely by appending latest state (deduped on reload).
-      appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`, "utf8");
+  inMemoryCount(): number {
+    return this.records.length;
+  }
+
+  async init(): Promise<void> {}
+  async flush(): Promise<void> {}
+
+  protected ingestRecordInMemory(entry: UsageRecord, nowMs = Date.now()): UsageRecord {
+    const existing = this.byId.get(entry.id);
+    if (existing) {
+      existing.stripeReported = existing.stripeReported || entry.stripeReported;
+      return existing;
     }
+
+    const copy: UsageRecord = { ...entry };
+    this.spendTracker.add(copy.clientId, copy.ts, copy.billableMicroUsd, nowMs);
+    this.records.push(copy);
+    this.byId.set(copy.id, copy);
+
+    if (this.records.length > this.maxInMemoryRecords) {
+      const overflow = this.records.length - this.maxInMemoryRecords;
+      const evicted = this.records.splice(0, overflow);
+      for (const old of evicted) {
+        this.byId.delete(old.id);
+      }
+    }
+    return copy;
+  }
+
+  abstract record(entry: UsageRecord): void;
+  abstract markStripeReported(id: string): void;
+
+  getClientSpendMicroUsd(clientId: string, window: "daily" | "monthly", nowMs = Date.now()): number {
+    return this.spendTracker.getSpendMicroUsd(clientId, window, nowMs);
   }
 
   private filter(opts?: { sinceTs?: number; untilTs?: number; clientId?: string }): UsageRecord[] {
@@ -286,6 +373,63 @@ export class JsonlUsageStore implements UsageStore {
         .join(","),
     );
     return [headers.join(","), ...rows].join("\n");
+  }
+}
+
+/**
+ * Append-only JSONL usage ledger (or pure in-memory when filePath is omitted).
+ * Uses O(1) running spend counters and a bounded in-memory recent window.
+ * For Fargate / containerized production deployments, prefer DynamoUsageStore
+ * (set BNA_USAGE_DYNAMO_TABLE) so usage and budget caps survive deploys/restarts.
+ */
+export class JsonlUsageStore extends BoundedUsageLedgerBase {
+  readonly backendName: string;
+
+  constructor(
+    private readonly filePath?: string,
+    opts?: { maxInMemoryRecords?: number },
+  ) {
+    super(opts?.maxInMemoryRecords ?? DEFAULT_MAX_IN_MEMORY_RECORDS);
+    this.backendName = filePath ? "jsonl" : "memory";
+    if (filePath && existsSync(filePath)) {
+      const seenIds = new Set<string>();
+      const lines = readFileSync(filePath, "utf8").split("\n").filter((l) => l.trim().length > 0);
+      const nowMs = Date.now();
+      for (const line of lines) {
+        try {
+          const parsed = UsageRecord.parse(JSON.parse(line));
+          if (seenIds.has(parsed.id)) {
+            const existing = this.byId.get(parsed.id);
+            if (existing) {
+              existing.stripeReported = existing.stripeReported || parsed.stripeReported;
+            }
+            continue;
+          }
+          seenIds.add(parsed.id);
+          this.ingestRecordInMemory(parsed, nowMs);
+        } catch {
+          // Skip corrupted partial line on crash recovery
+        }
+      }
+    }
+  }
+
+  record(entry: UsageRecord): void {
+    const copy = this.ingestRecordInMemory(entry);
+    if (this.filePath) {
+      mkdirSync(dirname(this.filePath), { recursive: true });
+      appendFileSync(this.filePath, `${JSON.stringify(copy)}\n`, "utf8");
+    }
+  }
+
+  markStripeReported(id: string): void {
+    const entry = this.byId.get(id);
+    if (!entry || entry.stripeReported) return;
+    entry.stripeReported = true;
+    if (this.filePath) {
+      // Rewrite updated line safely by appending latest state (deduped on reload).
+      appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`, "utf8");
+    }
   }
 
   /** Helper for tests or clean compaction. */

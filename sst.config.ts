@@ -16,7 +16,7 @@ export default $config({
   async run() {
     const identity = await aws.getCallerIdentity({});
     const accountId = identity.accountId;
-    const imageTag = process.env.BNA_IMAGE_TAG ?? "v11";
+    const imageTag = process.env.BNA_IMAGE_TAG ?? "v12";
     const modelTier = process.env.BNA_MODEL_TIER ?? "testing";
 
     // Managed secrets (set via `pnpm exec sst secret set <Name> <Value> --stage prod`)
@@ -24,6 +24,16 @@ export default $config({
     const bnaAdminKey = new sst.Secret("BnaAdminKey");
     const stripeSecretKey = new sst.Secret("StripeSecretKey", "");
     const bnaCustomTemplates = new sst.Secret("BnaCustomTemplates", "[]");
+
+    // Durable On-Demand DynamoDB usage ledger ($0 idle; survives Fargate deploys & restarts)
+    const usageLedger = new sst.aws.Dynamo("BnaUsageLedger", {
+      fields: {
+        pk: "string",
+        sk: "string",
+      },
+      primaryIndex: { hashKey: "pk", rangeKey: "sk" },
+      ttl: "expiresAt",
+    });
 
     // Public-subnet VPC (NAT disabled by default = $0 NAT Gateway cost)
     const vpc = new sst.aws.Vpc("BnaVpc");
@@ -43,7 +53,7 @@ export default $config({
         BNA_MODEL_TIER: modelTier,
         AWS_REGION: "us-east-1",
         MAX_CONCURRENCY: "16",
-        BNA_USAGE_STORE_PATH: "/tmp/bna-usage.jsonl",
+        BNA_USAGE_DYNAMO_TABLE: usageLedger.name,
         STRIPE_METER_EVENT_NAME: "bna_audited_turn",
         STRIPE_METER_VALUE_MODE: "turns",
         BNA_API_KEYS: bnaApiKeys.value,
@@ -66,6 +76,10 @@ export default $config({
           // Required by AWS Bedrock IAM roles to verify Anthropic serverless model subscriptions
           actions: ["aws-marketplace:ViewSubscriptions", "aws-marketplace:Subscribe"],
           resources: ["*"],
+        },
+        {
+          actions: ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:Scan"],
+          resources: [usageLedger.arn],
         },
       ],
       loadBalancer: {

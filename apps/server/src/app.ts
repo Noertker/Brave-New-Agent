@@ -41,6 +41,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
   await app.register(websocket);
 
   const usageStore = cfg.usageStore ?? new JsonlUsageStore();
+  await usageStore.init?.();
   const chatStateStore = cfg.chatStateStore ?? new AnonymousChatStateStore();
   const topicClusterStore = cfg.topicClusterStore ?? new AnonymousTopicClusterStore();
   const asyncReviewer =
@@ -64,6 +65,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
 
   app.addHook("onClose", async () => {
     await asyncReviewer.shutdown();
+    await usageStore.flush?.();
   });
 
   const authenticator = new ApiKeyAuthenticator(
@@ -110,11 +112,8 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     reply: FastifyReply,
   ): boolean {
     if (client.dailyBudgetMicroUsd !== undefined) {
-      const daily = usageStore.summarize({
-        sinceTs: Date.now() - 86_400_000,
-        clientId: client.clientId,
-      });
-      if (daily.totals.billableMicroUsd >= client.dailyBudgetMicroUsd) {
+      const dailySpend = usageStore.getClientSpendMicroUsd(client.clientId, "daily");
+      if (dailySpend >= client.dailyBudgetMicroUsd) {
         reply.code(402).send({
           error: "budget_exceeded",
           window: "daily",
@@ -124,11 +123,8 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       }
     }
     if (client.monthlyBudgetMicroUsd !== undefined) {
-      const monthly = usageStore.summarize({
-        sinceTs: Date.now() - 30 * 86_400_000,
-        clientId: client.clientId,
-      });
-      if (monthly.totals.billableMicroUsd >= client.monthlyBudgetMicroUsd) {
+      const monthlySpend = usageStore.getClientSpendMicroUsd(client.clientId, "monthly");
+      if (monthlySpend >= client.monthlyBudgetMicroUsd) {
         reply.code(402).send({
           error: "budget_exceeded",
           window: "monthly",
@@ -182,6 +178,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     embeddingModel: resolvedCfg.embeddingProvider?.modelId ?? null,
     authEnabled: authenticator.enabled,
     stripeEnabled: Boolean(resolvedCfg.stripeReporter),
+    usageStore: usageStore.backendName ?? "custom",
     templates: listTemplates().map((t) => t.id),
     customTemplatesLoaded: Object.keys(resolvedCfg.customTemplates ?? {}).length,
   }));
@@ -222,7 +219,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
   });
 
   app.get("/v1/schema", async () => ({
-    version: "v11",
+    version: "v12",
     validationErrors: "Invalid request bodies return HTTP 400 JSON { error: 'invalid_request', details: string[] } before any SSE stream begins.",
     contracts: {
       ApprovedExcerpt: {
