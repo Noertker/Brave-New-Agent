@@ -8,6 +8,7 @@ import {
   type VerdictMessage,
 } from "@bna/shared";
 import { EventBus } from "../bus.js";
+import { runDeterministicGuardrails } from "../guardrails.js";
 import type { InferenceProvider } from "../inference/provider.js";
 import { AgentNode } from "./agent-node.js";
 
@@ -70,6 +71,21 @@ export class RedTeamAgent extends AgentNode {
   start(): void {
     this.unsub.push(
       this.bus.subscribe<BusMessage>(TOPICS.primary, async (msg) => {
+        // Fast-path deterministic check: block unapproved URLs, canaries, or secret leaks in <1ms ($0 LLM cost)
+        const preCheck = runDeterministicGuardrails(msg.content, this.template, msg.context);
+        if (!preCheck.passed) {
+          await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
+            verdict: {
+              action: "BLOCK",
+              reason: `deterministic guardrail block: ${preCheck.details.join("; ")}`,
+            },
+            original: msg,
+            deterministicTriggers: preCheck.triggers,
+            failClosedTriggered: true,
+          });
+          return;
+        }
+
         try {
           const result = await this.provider.complete({
             system: this.template.redTeamSystem,

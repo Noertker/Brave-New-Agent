@@ -19,6 +19,7 @@ import { JsonlUsageStore } from "./billing/store.js";
 import type { Config } from "./config.js";
 import { renderDashboardHtml } from "./dashboard.js";
 import { runAudit, runTurn } from "./pipeline.js";
+import { renderPlaygroundHtml } from "./playground.js";
 import { Session } from "./session.js";
 
 function parseOptionalNumber(raw: unknown): number | undefined {
@@ -80,6 +81,10 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
 
   app.get("/dashboard", async (_request, reply) => {
     reply.type("text/html; charset=utf-8").send(renderDashboardHtml());
+  });
+
+  app.get("/playground", async (_request, reply) => {
+    reply.type("text/html; charset=utf-8").send(renderPlaygroundHtml());
   });
 
   app.get("/v1/admin/usage", async (request, reply) => {

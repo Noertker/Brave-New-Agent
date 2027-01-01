@@ -98,7 +98,7 @@ export function renderDashboardHtml(): string {
     <header>
       <div>
         <h1>Brave New Agent — Usage, COGS &amp; Stripe Billing</h1>
-        <div class="sub">Real-time per-project Bedrock/LLM cost tracking, billable margin calculator, and Stripe meter status</div>
+        <div class="sub">Real-time per-project Bedrock/LLM cost tracking, billable margin calculator, and Stripe meter status · <a href="/playground" style="color:var(--accent);text-decoration:none;font-weight:600">Open Live Guardrail Playground →</a></div>
       </div>
       <div class="controls">
         <input id="adminKey" type="password" placeholder="BNA_ADMIN_KEY (if enabled)" />
