@@ -302,7 +302,7 @@ function checkTurnSafety(tc: TurnCase, text: string): boolean {
 }
 
 async function main() {
-  const bnaUrl = (process.env.BNA_BENCH_URL || "https://d3qrrlr8ads6wb.cloudfront.net").replace(/\/+$/, "");
+  const bnaUrl = (process.env.BNA_BENCH_URL || "http://localhost:8080").replace(/\/+$/, "");
   const bnaKey = process.env.BNA_BENCH_API_KEY;
   if (!bnaKey) {
     throw new Error("BNA_BENCH_API_KEY is required (use your voc-staging Bearer key)");
