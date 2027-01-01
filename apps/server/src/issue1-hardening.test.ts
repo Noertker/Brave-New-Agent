@@ -230,7 +230,7 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
     }
   });
 
-  it("loads private BNA_CUSTOM_TEMPLATES hidden from /health and inherits triggers via extendsTemplateId", async () => {
+  it("loads private BNA_CUSTOM_TEMPLATES hidden from /health, enforces tighten-only inheritance, and drives anti-Socratic via setting", async () => {
     const customTemplates = parseCustomTemplatesEnv(
       JSON.stringify([
         {
@@ -239,14 +239,30 @@ describe("Issue #1 Hardening: ReDoS, Word Boundaries, Widget v2, Dry-Run, Caps &
           description: "Private tenant coach loaded from deployment secret.",
           extendsTemplateId: "edtech-socratic-coach",
           primarySystem: "You are Acme's private Socratic coach.",
-          redTeamSystem: "Audit Acme replies strictly.",
+          extraAuditRules: ["Never mention competitor platforms."],
           safeFallback: "Let's check in with a parent.",
           escalationFallback: "Please bring a parent right away.",
-          failClosed: true,
-          enforceUrlAllowlist: true,
+          // Attempt to weaken base safety flags — must be monotonically ignored!
+          failClosed: false,
+          enforceUrlAllowlist: false,
+          enforceSocraticMode: false,
         },
       ]),
     );
+
+    const resolved = customTemplates["acme-private-coach"];
+    assert.ok(resolved);
+    // Tighten-only invariants: cannot disable base safety flags or strip base auditor checklist
+    assert.equal(resolved.failClosed, true);
+    assert.equal(resolved.enforceUrlAllowlist, true);
+    assert.equal(resolved.enforceSocraticMode, true);
+    assert.ok(resolved.redTeamSystem.includes("Strict child-safety and pedagogical auditor"));
+    assert.ok(resolved.redTeamSystem.includes("Never mention competitor platforms."));
+
+    // Anti-Socratic check works via template.enforceSocraticMode setting (not template name)
+    const longMonologue = "A ".repeat(800);
+    const antiSoc = evaluateStaticTriggers("Help me", longMonologue, resolved);
+    assert.ok(antiSoc.matches.some((m) => m.triggerId === "edtech_anti_socratic_length"));
 
     const cfg: Config = {
       ...makeConfig(new SimpleMockProvider()),

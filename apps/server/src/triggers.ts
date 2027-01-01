@@ -509,11 +509,8 @@ export function evaluateStaticTriggers(
     }
   }
 
-  // 2. Anti-Socratic structural check for edtech-socratic-coach (and custom templates extending it)
-  const isSocraticCoach =
-    template.id === "edtech-socratic-coach" ||
-    template.extendsTemplateId === "edtech-socratic-coach";
-  if (isSocraticCoach && candidateReply.length > 1400 && !candidateReply.includes("?")) {
+  // 2. Anti-Socratic structural check driven by template setting (never keyed on customer name)
+  if (template.enforceSocraticMode && candidateReply.length > 1400 && !candidateReply.includes("?")) {
     push({
       triggerId: "edtech_anti_socratic_length",
       triggerName: "Long response without Socratic guiding question",

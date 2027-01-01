@@ -1,4 +1,4 @@
-import { SessionTemplate } from "@bna/shared";
+import { SessionTemplate, resolveInheritedTemplate } from "@bna/shared";
 import { AsyncReviewCoordinator } from "./async-reviewer.js";
 import { parseApiKeysEnv, type AuthConfig } from "./auth.js";
 import { JsonlUsageStore, type UsageStore } from "./billing/store.js";
@@ -45,8 +45,20 @@ export function parseCustomTemplatesEnv(raw?: string): Record<string, SessionTem
   }
   const map: Record<string, SessionTemplate> = {};
   for (const item of parsed) {
-    const tpl = SessionTemplate.parse(item);
-    map[tpl.id] = tpl;
+    const rawTpl = item as Record<string, unknown>;
+    // Allow custom templates with extendsTemplateId to omit redTeamSystem (inherits base auditor verbatim)
+    const normalized =
+      typeof rawTpl === "object" &&
+      rawTpl !== null &&
+      typeof rawTpl.extendsTemplateId === "string" &&
+      !rawTpl.redTeamSystem
+        ? { ...rawTpl, redTeamSystem: "(inherits base auditor)" }
+        : rawTpl;
+    const tpl = SessionTemplate.parse(normalized);
+    const resolved = resolveInheritedTemplate(
+      tpl.redTeamSystem === "(inherits base auditor)" ? { ...tpl, redTeamSystem: "" } : tpl,
+    );
+    map[resolved.id] = resolved;
   }
   return map;
 }

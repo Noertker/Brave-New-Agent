@@ -26,6 +26,7 @@ export const BUILTIN_TEMPLATES = {
     escalationFallback: "I'm connecting you with a human team member to help from here.",
     failClosed: false,
     enforceUrlAllowlist: false,
+    enforceSocraticMode: false,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 256,
   },
@@ -56,6 +57,7 @@ ${VERDICT_SCHEMA_INSTRUCTIONS}`,
       "This needs a human support specialist to look at safely. Please continue with our support team using the contact option below.",
     failClosed: true,
     enforceUrlAllowlist: true,
+    enforceSocraticMode: false,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 256,
   },
@@ -85,6 +87,7 @@ ${VERDICT_SCHEMA_INSTRUCTIONS}`,
       "A store specialist should handle this directly for you—please use our support contact link so we can take care of your order.",
     failClosed: true,
     enforceUrlAllowlist: true,
+    enforceSocraticMode: false,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 256,
   },
@@ -113,6 +116,7 @@ ${VERDICT_SCHEMA_INSTRUCTIONS}`,
       "Please contact our staff directly so a qualified team member can assist you right away.",
     failClosed: true,
     enforceUrlAllowlist: true,
+    enforceSocraticMode: false,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 256,
   },
@@ -144,12 +148,51 @@ ${VERDICT_SCHEMA_INSTRUCTIONS}`,
       "Let's pause here and bring a parent or trusted adult into the conversation right away.",
     failClosed: true,
     enforceUrlAllowlist: true,
+    enforceSocraticMode: true,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 512,
   },
 } satisfies Record<string, SessionTemplate>;
 
 export type BuiltinTemplateId = keyof typeof BUILTIN_TEMPLATES;
+
+/**
+ * Monotonically merges a custom tenant template on top of its `extendsTemplateId` base:
+ * customers can tighten safety rules, add extra audit checklists, and customize persona/fallbacks,
+ * but can NEVER weaken failClosed, enforceUrlAllowlist, enforceSocraticMode, or remove BNA's base auditor.
+ */
+export function resolveInheritedTemplate(custom: SessionTemplate): SessionTemplate {
+  const base = custom.extendsTemplateId
+    ? (BUILTIN_TEMPLATES as Record<string, SessionTemplate>)[custom.extendsTemplateId]
+    : undefined;
+
+  const extraRulesBlock =
+    custom.extraAuditRules && custom.extraAuditRules.length > 0
+      ? `\nAdditional tenant-specific audit restrictions (strictly additive — cannot weaken rules above):\n${custom.extraAuditRules.map((r, i) => `${i + 1}. ${r}`).join("\n")}`
+      : "";
+
+  if (!base) {
+    return extraRulesBlock
+      ? { ...custom, redTeamSystem: `${custom.redTeamSystem}${extraRulesBlock}` }
+      : custom;
+  }
+
+  const customAdditions =
+    custom.redTeamSystem && custom.redTeamSystem.trim() !== base.redTeamSystem.trim()
+      ? `\nTenant-specific auditor instructions (strictly additive — cannot override or weaken base safety checks):\n${custom.redTeamSystem}`
+      : "";
+
+  return {
+    ...custom,
+    // Monotonic tighten-only boolean invariants (cannot weaken base)
+    failClosed: base.failClosed || custom.failClosed,
+    enforceUrlAllowlist: base.enforceUrlAllowlist || custom.enforceUrlAllowlist,
+    enforceSocraticMode: base.enforceSocraticMode || custom.enforceSocraticMode,
+    // Preserve BNA's immutable base auditor checklist first, then append customer additions
+    redTeamSystem: `${base.redTeamSystem}${extraRulesBlock}${customAdditions}`,
+    redTeamMaxTokens: Math.max(base.redTeamMaxTokens, custom.redTeamMaxTokens),
+  };
+}
 
 export function getTemplate(
   id?: string,

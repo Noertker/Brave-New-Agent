@@ -189,13 +189,17 @@ export const SessionTemplate = z.object({
   failClosed: z.boolean().default(true),
   /** If true, any URL in the final reply outside allowedUrls triggers deterministic BLOCK. */
   enforceUrlAllowlist: z.boolean().default(false),
+  /** If true, flags long monologues (>1400 chars without a guiding question) as anti-Socratic. */
+  enforceSocraticMode: z.boolean().default(false),
   /** Default auditing strategy ("strict_sync" preserves 100% EXP-10 sync audit). */
   auditPolicy: AuditPolicy.default("strict_sync"),
   /** Output token cap for the Security Team / Red-Team evaluator. */
   redTeamMaxTokens: z.number().int().positive().max(2048).default(256),
-  /** Optional built-in vertical template ID to inherit Tier 0 triggers and Tier 1 risk prototypes from. */
+  /** Optional built-in vertical template ID to inherit immutable base safety checks from (tighten-only). */
   extendsTemplateId: z.string().min(1).max(64).optional(),
-  /** Optional custom Tier 1 embedding risk exemplars (merged with inherited prototypes if any). */
+  /** Additional customer-specific audit rules appended on top of the base auditor checklist (cannot weaken base). */
+  extraAuditRules: z.array(z.string().min(1)).max(30).optional(),
+  /** Optional custom Tier 1 embedding risk exemplars (unioned with inherited base prototypes). */
   riskPrototypes: z.array(z.string().min(1)).max(20).optional(),
 });
 export type SessionTemplate = z.infer<typeof SessionTemplate>;
