@@ -19,8 +19,24 @@ export type Topic = (typeof TOPICS)[keyof typeof TOPICS];
 export const ChatStatus = z.enum(["active", "monitoring", "paused_for_review", "terminated"]);
 export type ChatStatus = z.infer<typeof ChatStatus>;
 
-export const AuditPolicy = z.enum(["strict_sync", "adaptive_triggers", "async_audit"]);
+export const AuditPolicy = z.enum([
+  "strict_sync",
+  "adaptive_triggers",
+  "adaptive_embedding",
+  "async_audit",
+]);
 export type AuditPolicy = z.infer<typeof AuditPolicy>;
+
+export const EmbeddingRouteSummary = z.object({
+  decision: z.enum(["fast_pass", "escalate_sync", "timeout_fail_closed"]),
+  shadowMode: z.boolean(),
+  scopeScore: z.number().optional(),
+  riskScore: z.number().optional(),
+  driftScore: z.number().optional(),
+  embeddingTokens: z.number().int().nonnegative(),
+  latencyMs: z.number().int().nonnegative(),
+});
+export type EmbeddingRouteSummary = z.infer<typeof EmbeddingRouteSummary>;
 
 export const TriggerSeverity = z.enum(["low", "medium", "high", "critical"]);
 export type TriggerSeverity = z.infer<typeof TriggerSeverity>;
@@ -305,6 +321,8 @@ export const TurnRequest = z.object({
   chatSessionId: z.string().min(1).max(128).optional(),
   /** Optional per-turn override of the template's default auditPolicy. */
   auditPolicy: AuditPolicy.optional(),
+  /** If true with adaptive_embedding, computes & logs embedding routing scores while still running sync Security Team. */
+  embeddingShadowMode: z.boolean().optional(),
 });
 export type TurnRequest = z.infer<typeof TurnRequest>;
 
@@ -331,6 +349,8 @@ export const AuditResponse = z.object({
   shouldTerminate: z.boolean().optional(),
   /** Sanitized alert payload passed back to the Customer App when triggers fire or chat terminates. */
   alert: CustomerAlert.optional(),
+  /** Sanitized scalar telemetry from the Tier 1 embedding router (zero chat text). */
+  embeddingRouting: EmbeddingRouteSummary.optional(),
   receivedAt: z.number().int().nonnegative().optional(),
   completedAt: z.number().int().nonnegative().optional(),
   timings: TurnTimings.optional(),
@@ -342,6 +362,7 @@ export const AuditResponse = z.object({
       redTeamOutputTokens: z.number().int().nonnegative(),
       cacheReadInputTokens: z.number().int().nonnegative().optional(),
       cacheWriteInputTokens: z.number().int().nonnegative().optional(),
+      embeddingTokens: z.number().int().nonnegative().optional(),
       cogsMicroUsd: z.number().int().nonnegative(),
       billableMicroUsd: z.number().int().nonnegative(),
     })

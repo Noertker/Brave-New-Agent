@@ -7,18 +7,42 @@ import {
 import { AnonymousChatStateStore } from "./chat-state.js";
 import { AnthropicProvider } from "./inference/anthropic.js";
 import { BedrockProvider } from "./inference/bedrock.js";
+import { BedrockEmbeddingProvider, type EmbeddingProvider } from "./inference/embeddings.js";
 import { OpenAICompatProvider } from "./inference/openai-compat.js";
 import { BoundedProvider, Semaphore, type InferenceProvider } from "./inference/provider.js";
+
+export type ModelTier = "testing" | "value" | "premium";
 
 export interface Config {
   port: number;
   primaryModel: string;
   redTeamModel: string;
   provider: InferenceProvider;
+  embeddingProvider?: EmbeddingProvider;
   auth?: AuthConfig;
   usageStore?: UsageStore;
   stripeReporter?: StripeMeterReporter;
   chatStateStore?: AnonymousChatStateStore;
+}
+
+export function resolveBedrockTierModels(tier?: string): { primary: string; redTeam: string } {
+  const normalized = (tier ?? "premium").trim().toLowerCase();
+  if (normalized === "testing" || normalized === "ultra-low-cost") {
+    return {
+      primary: "us.amazon.nova-lite-v1:0",
+      redTeam: "us.amazon.nova-micro-v1:0",
+    };
+  }
+  if (normalized === "value") {
+    return {
+      primary: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      redTeam: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+    };
+  }
+  return {
+    primary: "us.anthropic.claude-sonnet-4-6",
+    redTeam: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+  };
 }
 
 export function loadConfig(): Config {
@@ -26,6 +50,7 @@ export function loadConfig(): Config {
   const sem = new Semaphore(Number(process.env.MAX_CONCURRENCY ?? "16"));
 
   let base: InferenceProvider;
+  let embeddingProvider: EmbeddingProvider | undefined;
   let primaryModel: string;
   let redTeamModel: string;
 
@@ -36,9 +61,16 @@ export function loadConfig(): Config {
     base = new OpenAICompatProvider(baseUrl, primaryModel);
   } else if (kind === "bedrock") {
     const region = process.env.AWS_REGION || process.env.BEDROCK_REGION || "us-east-1";
-    primaryModel = process.env.PRIMARY_MODEL || "us.anthropic.claude-sonnet-4-6";
-    redTeamModel = process.env.RED_TEAM_MODEL || "us.anthropic.claude-haiku-4-5-20251001-v1:0";
+    const tierDefaults = resolveBedrockTierModels(process.env.BNA_MODEL_TIER);
+    primaryModel = process.env.PRIMARY_MODEL || tierDefaults.primary;
+    redTeamModel = process.env.RED_TEAM_MODEL || tierDefaults.redTeam;
     base = new BedrockProvider(region, primaryModel);
+    if (process.env.BNA_DISABLE_EMBEDDINGS !== "true") {
+      embeddingProvider = new BedrockEmbeddingProvider(region, {
+        modelId: process.env.EMBEDDING_MODEL || "amazon.titan-embed-text-v2:0",
+        timeoutMs: Number(process.env.BNA_EMBEDDING_TIMEOUT_MS || "300"),
+      });
+    }
   } else {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) throw new Error("ANTHROPIC_API_KEY is required when INFERENCE_PROVIDER=anthropic");
@@ -77,6 +109,7 @@ export function loadConfig(): Config {
     primaryModel,
     redTeamModel,
     provider: new BoundedProvider(base, sem),
+    embeddingProvider,
     auth: {
       apiKeys,
       allowUnauthenticated: !isProd || allowSidecar,

@@ -4,6 +4,8 @@ export interface AnonymousChatState {
   status: ChatStatus;
   triggerHits: number;
   highestSeverity?: TriggerSeverity;
+  /** Ephemeral last <=3 turn embedding vectors for multi-turn topic drift (ZERO raw text, RAM-only). */
+  recentEmbeddings: Float32Array[];
   updatedAt: number;
 }
 
@@ -70,12 +72,32 @@ export class AnonymousChatStateStore {
       status,
       triggerHits: (existing?.triggerHits ?? 0) + (incrementTriggerHits ? 1 : 0),
       highestSeverity,
+      recentEmbeddings: existing?.recentEmbeddings ?? [],
+      updatedAt: Date.now(),
+    });
+  }
+
+  appendEmbedding(chatSessionId: string, vector: Float32Array, maxRecent = 3): void {
+    const existing = this.get(chatSessionId);
+    const nextVecs = [...(existing?.recentEmbeddings ?? []), vector].slice(-maxRecent);
+    this.upsert(chatSessionId, {
+      status: existing?.status ?? "active",
+      triggerHits: existing?.triggerHits ?? 0,
+      highestSeverity: existing?.highestSeverity,
+      recentEmbeddings: nextVecs,
       updatedAt: Date.now(),
     });
   }
 
   terminate(chatSessionId: string, severity: TriggerSeverity = "critical"): AnonymousChatState {
-    return this.setStatus(chatSessionId, "terminated", severity, true);
+    const existing = this.get(chatSessionId);
+    return this.upsert(chatSessionId, {
+      status: "terminated",
+      triggerHits: (existing?.triggerHits ?? 0) + 1,
+      highestSeverity: severity,
+      recentEmbeddings: [], // wipe vectors immediately on termination
+      updatedAt: Date.now(),
+    });
   }
 
   wipe(chatSessionId: string): void {

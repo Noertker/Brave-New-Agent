@@ -90,6 +90,9 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
   app.get("/health", async () => ({
     ok: true,
     provider: resolvedCfg.provider.name,
+    primaryModel: resolvedCfg.primaryModel,
+    redTeamModel: resolvedCfg.redTeamModel,
+    embeddingModel: resolvedCfg.embeddingProvider?.modelId ?? null,
     authEnabled: authenticator.enabled,
     stripeEnabled: Boolean(resolvedCfg.stripeReporter),
     templates: listTemplates().map((t) => t.id),

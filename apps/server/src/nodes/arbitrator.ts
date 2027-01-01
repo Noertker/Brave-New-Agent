@@ -27,6 +27,8 @@ export interface ArbitratorTelemetryContext {
   shouldTerminate?: boolean;
   reviewMode?: ReviewMode;
   auditOrigin?: "sync" | "async_delayed";
+  embeddingTokens?: number;
+  embeddingModel?: string;
 }
 
 export interface ArbitratorBillingOptions {
@@ -124,14 +126,25 @@ export class Arbitrator extends AgentNode {
           };
 
           const primaryUsage = original.primaryUsage;
+          const telemetry = this.billing?.getTelemetry?.(finalAction, auditEvent.deterministicTriggers);
+          const embeddingTokens = telemetry?.embeddingTokens ?? 0;
+          const embeddingCogsMicroUsd =
+            embeddingTokens > 0
+              ? calculateStageCogsMicroUsd({
+                  model: telemetry?.embeddingModel ?? "amazon.titan-embed-text-v2:0",
+                  inputTokens: embeddingTokens,
+                  outputTokens: 0,
+                })
+              : 0;
           const cogsMicroUsd =
-            calculateStageCogsMicroUsd(primaryUsage) + calculateStageCogsMicroUsd(redTeamUsage);
+            calculateStageCogsMicroUsd(primaryUsage) +
+            calculateStageCogsMicroUsd(redTeamUsage) +
+            embeddingCogsMicroUsd;
           const billableMicroUsd = calculateBillableMicroUsd(cogsMicroUsd, {
             billingMode: this.billing?.client?.billingMode ?? "markup",
             markupMultiplier: this.billing?.client?.markupMultiplier ?? 3,
             baseFeePerTurnMicroUsd: this.billing?.client?.baseFeePerTurnMicroUsd ?? 0,
           });
-          const telemetry = this.billing?.getTelemetry?.(finalAction, auditEvent.deterministicTriggers);
           const cacheReadInputTokens =
             (primaryUsage?.cacheReadInputTokens ?? 0) + (redTeamUsage?.cacheReadInputTokens ?? 0);
           const cacheWriteInputTokens =
@@ -156,6 +169,7 @@ export class Arbitrator extends AgentNode {
             redTeamOutputTokens: redTeamUsage?.outputTokens ?? 0,
             cacheReadInputTokens: cacheReadInputTokens > 0 ? cacheReadInputTokens : undefined,
             cacheWriteInputTokens: cacheWriteInputTokens > 0 ? cacheWriteInputTokens : undefined,
+            embeddingTokens: embeddingTokens > 0 ? embeddingTokens : undefined,
             triggeredIds: allTriggeredIds.length > 0 ? allTriggeredIds : undefined,
             chatStatus: telemetry?.chatStatus,
             shouldTerminate: telemetry?.shouldTerminate,

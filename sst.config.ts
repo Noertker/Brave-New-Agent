@@ -16,7 +16,8 @@ export default $config({
   async run() {
     const identity = await aws.getCallerIdentity({});
     const accountId = identity.accountId;
-    const imageTag = process.env.BNA_IMAGE_TAG ?? "v6";
+    const imageTag = process.env.BNA_IMAGE_TAG ?? "v7";
+    const modelTier = process.env.BNA_MODEL_TIER ?? "testing";
 
     // Managed secrets (set via `pnpm exec sst secret set <Name> <Value> --stage prod`)
     const bnaApiKeys = new sst.Secret("BnaApiKeys");
@@ -36,6 +37,7 @@ export default $config({
       environment: {
         NODE_ENV: "production",
         INFERENCE_PROVIDER: "bedrock",
+        BNA_MODEL_TIER: modelTier,
         AWS_REGION: "us-east-1",
         MAX_CONCURRENCY: "16",
         BNA_USAGE_STORE_PATH: "/tmp/bna-usage.jsonl",
@@ -50,7 +52,9 @@ export default $config({
           actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
           resources: [
             `arn:aws:bedrock:*:${accountId}:inference-profile/us.anthropic.*`,
+            `arn:aws:bedrock:*:${accountId}:inference-profile/us.amazon.*`,
             "arn:aws:bedrock:*::foundation-model/anthropic.*",
+            "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
             "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0",
           ],
         },

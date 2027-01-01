@@ -62,8 +62,8 @@ function buildDynamicTurnPayload(candidateReply: string, context?: AuditContext)
 }
 
 export interface RedTeamOptions {
-  /** If true, skips invoking the Security Team LLM (used only after Tier 0/1 clears an adaptive turn). */
-  skipLlmAudit?: () => boolean;
+  /** Async gate called after deterministic hard-blocks and BEFORE invoking the Security Team LLM. */
+  beforeLlmAudit?: (msg: BusMessage) => Promise<{ skipLlm: boolean }> | { skipLlm: boolean };
 }
 
 /**
@@ -99,8 +99,9 @@ export class RedTeamAgent extends AgentNode {
           return;
         }
 
-        // Adaptive fast-pass: when customer opted into adaptive_triggers and no trigger fired on an active chat
-        if (this.options?.skipLlmAudit?.()) {
+        // Run Tier 0 static triggers + Tier 1 Titan V2 embedding router before invoking Security Team LLM
+        const gate = await this.options?.beforeLlmAudit?.(msg);
+        if (gate?.skipLlm) {
           await this.bus.publish<VerdictMessage>(TOPICS.verdict, {
             verdict: {
               action: "PASS",

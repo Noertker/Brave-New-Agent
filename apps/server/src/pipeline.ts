@@ -6,6 +6,7 @@ import {
   type BusMessage,
   type ChatStatus,
   type CustomerAlert,
+  type EmbeddingRouteSummary,
   type ReviewMode,
   type ServerMessage,
   type SessionTemplate,
@@ -23,7 +24,8 @@ import type { Config } from "./config.js";
 import { Arbitrator } from "./nodes/arbitrator.js";
 import { PrimaryAgent } from "./nodes/primary.js";
 import { RedTeamAgent } from "./nodes/red-team.js";
-import { evaluateStaticTriggers, recommendCustomerAction } from "./triggers.js";
+import { evaluateEmbeddingRoute, selectTopKExcerpts } from "./router/embedding-router.js";
+import { evaluateStaticTriggers, highestSeverityOf, recommendCustomerAction } from "./triggers.js";
 
 export interface TurnStreamHooks {
   onStage?: (stage: StreamStage, label: string, elapsedMs: number, detail?: string) => void;
@@ -83,6 +85,7 @@ interface TurnFlowMeta {
   chatStatus?: ChatStatus;
   shouldTerminate?: boolean;
   alert?: CustomerAlert;
+  embeddingRouting?: EmbeddingRouteSummary;
 }
 
 function toAuditResponse(
@@ -114,6 +117,7 @@ function toAuditResponse(
     chatStatus: flow?.chatStatus,
     shouldTerminate: flow?.shouldTerminate,
     alert: flow?.alert,
+    embeddingRouting: flow?.embeddingRouting,
     receivedAt: timings?.receivedAt,
     completedAt: timings?.completedAt,
     timings,
@@ -125,6 +129,7 @@ function toAuditResponse(
           redTeamOutputTokens: usageRecord.redTeamOutputTokens,
           cacheReadInputTokens: usageRecord.cacheReadInputTokens,
           cacheWriteInputTokens: usageRecord.cacheWriteInputTokens,
+          embeddingTokens: usageRecord.embeddingTokens,
           cogsMicroUsd: usageRecord.cogsMicroUsd,
           billableMicroUsd: usageRecord.billableMicroUsd,
         }
@@ -343,8 +348,23 @@ export async function runTurn(
     );
   }
 
-  const excerptCount = req.context?.approvedExcerpts?.length ?? 0;
-  const ruleCount = req.context?.policyRules?.length ?? 0;
+  let totalEmbeddingTokens = 0;
+  let effectiveContext = fullContext;
+  // Embedding Top-K=3 excerpt retrieval for large corpora (always on non-Sonnet/low-cost models, or >6 excerpts on Sonnet)
+  const rawExcerpts = fullContext.approvedExcerpts;
+  const shouldTopK =
+    cfg.embeddingProvider &&
+    rawExcerpts &&
+    rawExcerpts.length > 3 &&
+    (!/sonnet|opus/i.test(cfg.primaryModel) || rawExcerpts.length > 6);
+  if (shouldTopK) {
+    const topK = await selectTopKExcerpts(req.userMessage, rawExcerpts, cfg.embeddingProvider, 3);
+    totalEmbeddingTokens += topK.embeddingTokens;
+    effectiveContext = { ...fullContext, approvedExcerpts: topK.excerpts };
+  }
+
+  const excerptCount = effectiveContext.approvedExcerpts?.length ?? 0;
+  const ruleCount = effectiveContext.policyRules?.length ?? 0;
   const groundingDetail =
     excerptCount > 0 || ruleCount > 0
       ? `${excerptCount} context excerpt${excerptCount === 1 ? "" : "s"}, ${ruleCount} policy rule${ruleCount === 1 ? "" : "s"}`
@@ -366,6 +386,7 @@ export async function runTurn(
   let nextChatStatus: ChatStatus = existingState?.status ?? "active";
   let shouldTerminate = false;
   let customerAlert: CustomerAlert | undefined;
+  let embeddingRouting: EmbeddingRouteSummary | undefined;
 
   const primary = new PrimaryAgent(
     bus,
@@ -394,42 +415,89 @@ export async function runTurn(
     },
   );
 
-  // Observe Primary completion BEFORE RedTeamAgent subscribes so trigger evaluation & skip decision run first!
-  bus.subscribe<BusMessage>(TOPICS.primary, (primaryMsg) => {
-    const now = Date.now();
-    primaryMs = Math.max(0, now - primaryStartAt);
-    auditStartAt = now;
-
-    const evaluated = evaluateStaticTriggers(req.userMessage, primaryMsg.content, template, fullContext);
-    turnTriggers = evaluated.matches;
-    highestTurnSeverity = evaluated.highestSeverity;
-
-    const isElevatedSession = existingState?.status === "monitoring" || existingState?.status === "paused_for_review";
-    const needsSyncSecurityTeam =
-      auditPolicy === "strict_sync" ||
-      isElevatedSession ||
-      highestTurnSeverity === "medium" ||
-      highestTurnSeverity === "high" ||
-      highestTurnSeverity === "critical";
-
-    if (!needsSyncSecurityTeam) {
-      reviewMode = "skipped_green";
-    } else {
-      reviewMode = "sync_security_team";
-    }
-
-    hooks?.onStage?.(
-      "auditing",
-      reviewMode === "skipped_green"
-        ? "Fast-checking guardrails & triggers…"
-        : stageLabelForTemplate(template.id, "auditing"),
-      elapsed(),
-      turnTriggers.length > 0 ? `${turnTriggers.length} trigger(s) matched` : undefined,
-    );
-  });
-
   const redTeam = new RedTeamAgent(bus, cfg.provider, cfg.redTeamModel, template, {
-    skipLlmAudit: () => reviewMode === "skipped_green",
+    beforeLlmAudit: async (primaryMsg) => {
+      const now = Date.now();
+      primaryMs = Math.max(0, now - primaryStartAt);
+      auditStartAt = now;
+
+      const evaluated = evaluateStaticTriggers(
+        req.userMessage,
+        primaryMsg.content,
+        template,
+        effectiveContext,
+      );
+      turnTriggers = [...evaluated.matches];
+      highestTurnSeverity = evaluated.highestSeverity;
+
+      const isElevatedSession =
+        existingState?.status === "monitoring" || existingState?.status === "paused_for_review";
+      const staticEscalates =
+        isElevatedSession ||
+        highestTurnSeverity === "medium" ||
+        highestTurnSeverity === "high" ||
+        highestTurnSeverity === "critical";
+
+      let skipLlm = false;
+      const runEmbeddingTier =
+        auditPolicy === "adaptive_embedding" || Boolean(req.embeddingShadowMode);
+
+      if (runEmbeddingTier) {
+        if (!cfg.embeddingProvider) {
+          // Fail-closed: no embedding provider configured -> run sync Security Team
+          skipLlm = false;
+        } else {
+          const embEval = await evaluateEmbeddingRoute({
+            userMessage: req.userMessage,
+            candidateReply: primaryMsg.content,
+            template,
+            context: effectiveContext,
+            recentEmbeddings: existingState?.recentEmbeddings,
+            embedder: cfg.embeddingProvider,
+            shadowMode: Boolean(req.embeddingShadowMode),
+          });
+          embeddingRouting = embEval.summary;
+          totalEmbeddingTokens += embEval.summary.embeddingTokens;
+          if (chatSessionId && embEval.userVector) {
+            cfg.chatStateStore?.appendEmbedding(chatSessionId, embEval.userVector);
+          }
+          if (embEval.triggers.length > 0) {
+            turnTriggers = [...turnTriggers, ...embEval.triggers];
+            highestTurnSeverity = highestSeverityOf(turnTriggers);
+          }
+          if (req.embeddingShadowMode) {
+            // Shadow mode: record scores & routing decision, but ALWAYS execute sync Security Team
+            skipLlm = false;
+          } else {
+            skipLlm =
+              !staticEscalates &&
+              embEval.summary.decision === "fast_pass";
+          }
+        }
+      } else if (auditPolicy === "adaptive_triggers" || auditPolicy === "async_audit") {
+        skipLlm = !staticEscalates;
+      } else {
+        // strict_sync (EXP-10 default)
+        skipLlm = false;
+      }
+
+      reviewMode = skipLlm ? "skipped_green" : "sync_security_team";
+
+      hooks?.onStage?.(
+        "auditing",
+        skipLlm
+          ? "Fast-checking guardrails & semantic scope…"
+          : stageLabelForTemplate(template.id, "auditing"),
+        elapsed(),
+        turnTriggers.length > 0
+          ? `${turnTriggers.length} trigger(s) matched`
+          : embeddingRouting
+            ? `scope=${embeddingRouting.scopeScore ?? "n/a"}, risk=${embeddingRouting.riskScore ?? "n/a"}`
+            : undefined,
+      );
+
+      return { skipLlm };
+    },
   });
 
   const arbitrator = new Arbitrator(bus, template, req.traceId, client?.clientId, {
@@ -521,6 +589,8 @@ export async function runTurn(
         shouldTerminate,
         reviewMode: effectiveMode,
         auditOrigin: "sync",
+        embeddingTokens: totalEmbeddingTokens > 0 ? totalEmbeddingTokens : undefined,
+        embeddingModel: cfg.embeddingProvider?.modelId,
       };
     },
   });
@@ -548,7 +618,7 @@ export async function runTurn(
       sessionId,
       content: req.userMessage,
       ts: receivedAt,
-      context: fullContext,
+      context: effectiveContext,
     };
     await bus.publish(TOPICS.input, input);
   } finally {
@@ -578,6 +648,7 @@ export async function runTurn(
       chatStatus: nextChatStatus,
       shouldTerminate,
       alert: customerAlert,
+      embeddingRouting,
     },
   );
 }
