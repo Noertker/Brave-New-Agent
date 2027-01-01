@@ -73,7 +73,9 @@ export const TriggerRule = z.object({
   name: z.string().min(1).max(120),
   kind: z.enum(["keyword", "regex"]),
   keywords: z.array(z.string().min(1)).max(50).optional(),
-  pattern: z.string().min(1).max(500).optional(),
+  /** For kind="keyword": "word" (default, Unicode word boundaries) or "substring". */
+  match: z.enum(["word", "substring"]).default("word"),
+  pattern: z.string().min(1).max(300).optional(),
   severity: TriggerSeverity,
   target: z.enum(["user", "reply", "both"]).default("both"),
 });
@@ -271,6 +273,12 @@ export const ApiKeyEntrySchema = z.object({
   markupMultiplier: z.number().positive().max(100).default(3),
   /** Optional flat fee per audited turn in micro-USD (1_000_000 micro-USD = $1.00). */
   baseFeePerTurnMicroUsd: z.number().int().nonnegative().default(0),
+  /** Optional 24-hour billable spend cap in micro-USD (returns HTTP 402 budget_exceeded when reached). */
+  dailyBudgetMicroUsd: z.number().int().positive().optional(),
+  /** Optional 30-day billable spend cap in micro-USD (returns HTTP 402 budget_exceeded when reached). */
+  monthlyBudgetMicroUsd: z.number().int().positive().optional(),
+  /** Optional maximum turns per anonymous chatSessionId (returns HTTP 429 chat_turn_limit when reached). */
+  maxTurnsPerChat: z.number().int().positive().max(1000).optional(),
 });
 export type ApiKeyEntry = z.infer<typeof ApiKeyEntrySchema>;
 export const ApiKeyListSchema = z.array(ApiKeyEntrySchema);
@@ -311,16 +319,38 @@ export type UsageRecord = z.infer<typeof UsageRecord>;
 
 /* ---------------------------- HTTP sidecar API ------------------------------ */
 
-export const AuditRequest = z.object({
-  templateId: z.string().min(1).default("voc-saas"),
-  candidateReply: z.string().min(1),
-  context: AuditContext,
-  traceId: z.string().min(1).max(128).optional(),
-});
+export const AuditRequest = z
+  .object({
+    templateId: z.string().min(1).default("voc-saas"),
+    /** Assistant candidate reply to audit (optional if submissionText is supplied for UGC moderation). */
+    candidateReply: z.string().min(1).optional(),
+    /** Input-only user-generated content (e.g. journal entry, place submission, comment) to screen without a reply. */
+    submissionText: z.string().min(1).optional(),
+    context: AuditContext.partial({ userMessage: true }),
+    traceId: z.string().min(1).max(128).optional(),
+  })
+  .refine((d) => Boolean(d.candidateReply || d.submissionText), {
+    message: "Either candidateReply or submissionText is required",
+  });
 export type AuditRequest = z.infer<typeof AuditRequest>;
 
 export const TurnContext = AuditContext.omit({ userMessage: true });
 export type TurnContext = z.infer<typeof TurnContext>;
+
+export const TriggerTestSample = z.object({
+  id: z.string().min(1).max(128).optional(),
+  userMessage: z.string().default(""),
+  candidateReply: z.string().default(""),
+});
+export type TriggerTestSample = z.infer<typeof TriggerTestSample>;
+
+/** Dry-run trigger & deterministic guardrail tester ($0 LLM cost, <1ms per sample). */
+export const TriggerTestRequest = z.object({
+  templateId: z.string().min(1).default("roadschool-coach"),
+  samples: z.array(TriggerTestSample).min(1).max(100),
+  context: TurnContext.optional(),
+});
+export type TriggerTestRequest = z.infer<typeof TriggerTestRequest>;
 
 export const TurnRequest = z.object({
   templateId: z.string().min(1).default("voc-saas"),

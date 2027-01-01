@@ -56,13 +56,23 @@ pnpm --filter @bna/shared typecheck && pnpm --filter @bna/server typecheck && pn
 | `GET /health` | Public | Health check, provider, and available templates |
 | `POST /v1/turn` | Client Bearer | Full audited turn (`Primary → Triggers → Security Team → Arbitrator`) |
 | `POST /v1/turn/stream` | Client Bearer | SSE streaming turn with live stage telemetry, verified deltas & timestamps |
-| `POST /v1/audit` | Client Bearer | Audit-only sidecar endpoint for an externally generated candidate reply |
+| `POST /v1/audit` | Client Bearer | Audit-only sidecar (`candidateReply` or input-only UGC `submissionText`) |
+| `POST /v1/triggers/test` | Client Bearer | Dry-run trigger & guardrail tester across up to 100 samples (`$0` LLM cost) |
+| `GET /v1/schema` | Public | Live request/response contract summary (`400 invalid_request` JSON details) |
 | `GET /v1/templates` | Client Bearer | List templates permitted for the client key |
-| `GET /widget/bna-chat.js` | Public (MIT) | Zero-dependency `<bna-chat>` Web Component |
+| `GET /widget/v2/bna-chat.js` | Public (MIT) | Immutable versioned `<bna-chat>` Web Component (`heading`, `lock-on-terminate`, `escalate-text`, `hide-footer`) |
+| `GET /widget/manifest.json` | Public (MIT) | Published SHA-384 Subresource Integrity hashes for all widget versions |
+| `GET /widget/bna-chat.js` | Public (MIT) | Legacy v1 widget URL (byte-frozen for existing SRI pins) |
 | `GET /embed` | Public | Interactive customer UX preview & embed snippet generator |
 | `GET /playground` | Public UI | Real-time guardrail & poisoned-output tester |
 | `GET /dashboard` | Admin Key UI | Usage, Bedrock COGS, Stripe meters & anonymous Trigger Telemetry |
-| `GET /v1/admin/triggers` | Admin Bearer | Anonymous trigger counts & zero-retention status JSON |
+| `GET /v1/admin/triggers` | Admin Bearer | Anonymous trigger counts, topic clusters & zero-retention status JSON |
+
+> **Security Note for Integrators:**
+> - **Proxy-First:** Always keep `BNA_API_KEY` on your backend server (`api-key` on `<bna-chat>` is for local/internal demos only). Your proxy should build `templateId` and `context` server-side and strip `usage`, `auditEvent`, and `alert.triggers` from the final `done` frame before forwarding to end-user browsers.
+> - **Per-Chat Termination:** Because BNA is 100% anonymous, `shouldTerminate: true` ends only that random `chatSessionId`. Account-level pauses or bans must be enforced server-side in your application.
+> - **Validation Errors:** Invalid payloads return plain JSON `400 { error: "invalid_request", details: [...] }` before any SSE stream begins.
+> - **Single-Task Pin:** Default `sst.config.ts` pins ECS to `min: 1, max: 1` while `AnonymousChatStateStore` and rate limits live in process RAM (until Redis scale-out lands).
 
 ## Built-in Templates
 
@@ -88,6 +98,7 @@ See [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md) for full licensing and zer
 ## Documentation
 
 - [TRUST_AND_SAFETY.md](TRUST_AND_SAFETY.md) — Verifiable alignment with IEEE CertifAIEd, OWASP LLM Top 10 & COPPA
+- [docs/DATA_HANDLING.md](docs/DATA_HANDLING.md) — Providers, AWS `us-east-1` processing region, retention & COPPA/FERPA summary
 - [SECURITY.md](SECURITY.md) — Zero Chat Storage & Anonymous End-User privacy model
 - [docs/AWS_BEDROCK_DEPLOY.md](docs/AWS_BEDROCK_DEPLOY.md) — Deploying on AWS Bedrock + ECS Fargate via SST v4 (`$0` NAT Gateway)
 - [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md) — Live latency, safety & token COGS benchmarks

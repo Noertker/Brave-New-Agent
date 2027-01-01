@@ -20,6 +20,9 @@ export interface AuthenticatedClient {
   billingMode: BillingMode;
   markupMultiplier: number;
   baseFeePerTurnMicroUsd: number;
+  dailyBudgetMicroUsd?: number;
+  monthlyBudgetMicroUsd?: number;
+  maxTurnsPerChat?: number;
 }
 
 function sha256(value: string): Buffer {
@@ -74,6 +77,9 @@ export class ApiKeyAuthenticator {
         billingMode: entry.billingMode ?? "markup",
         markupMultiplier: entry.markupMultiplier ?? 3,
         baseFeePerTurnMicroUsd: entry.baseFeePerTurnMicroUsd ?? 0,
+        dailyBudgetMicroUsd: entry.dailyBudgetMicroUsd,
+        monthlyBudgetMicroUsd: entry.monthlyBudgetMicroUsd,
+        maxTurnsPerChat: entry.maxTurnsPerChat,
       },
     }));
     this.adminDigest = config.adminKey ? sha256(config.adminKey) : undefined;

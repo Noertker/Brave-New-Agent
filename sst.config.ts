@@ -16,7 +16,7 @@ export default $config({
   async run() {
     const identity = await aws.getCallerIdentity({});
     const accountId = identity.accountId;
-    const imageTag = process.env.BNA_IMAGE_TAG ?? "v8";
+    const imageTag = process.env.BNA_IMAGE_TAG ?? "v9";
     const modelTier = process.env.BNA_MODEL_TIER ?? "testing";
 
     // Managed secrets (set via `pnpm exec sst secret set <Name> <Value> --stage prod`)
@@ -34,6 +34,8 @@ export default $config({
       cpu: "0.25 vCPU",
       memory: "0.5 GB",
       architecture: "x86_64",
+      // Pinned to 1 task while AnonymousChatStateStore & ClientRateLimiter live in-process (until Redis lands)
+      scaling: { min: 1, max: 1 },
       environment: {
         NODE_ENV: "production",
         INFERENCE_PROVIDER: "bedrock",

@@ -1,52 +1,19 @@
 # Roadmap
 
-## Done — working skeleton
+## Completed (Live on AWS Bedrock `:v9`)
 
-- pnpm monorepo: `apps/server` + `packages/shared`.
-- In-process `EventBus` and `AgentNode` base.
-- Pipeline: `PrimaryAgent` → `RedTeamAgent` → `Arbitrator`, end to end.
-- `InferenceProvider` seam with Claude API + local OpenAI-compatible impls,
-  semaphore-bounded.
-- WebSocket entrypoint (Fastify v5 + `@fastify/websocket` v11), one `Session` per
-  connection. zod-validated wire protocol shared via `@bna/shared`.
-- `docker-compose` (server + redis placeholder + optional ollama profile).
-- Typechecks clean; boots; `/health` responds.
+- **Core Audited Pipeline:** `PrimaryAgent` → Tier 0 Deterministic Guardrails & Custom Triggers → Tier 1 Titan V2 Embeddings → Tier 2/3 Security Team → `Arbitrator` (`PASS` / `MODIFY` / `BLOCK` / `FLAG` / `ESCALATE`).
+- **Real-Time Audited SSE Streaming:** `POST /v1/turn/stream` using Bedrock `ConverseStreamCommand`, timestamped stage telemetry (`grounding` → `thinking` → `auditing` → `verified`), and guaranteed post-audit `delta` delivery.
+- **Standalone Customer Chat UX:** MIT-licensed `<bna-chat>` Web Component at immutable `/widget/v2/bna-chat.js` (plus frozen legacy `/widget/bna-chat.js` and `/widget/manifest.json` SHA-384 hashes), `/embed`, and `@bna/client`.
+- **Zero Chat Storage & 100% Anonymous End-Users:** Ephemeral RAM-only `AnonymousChatStateStore` (30-min TTL), Tier 3 delayed async Security Team worker with immediate RAM wipe, zero-token anonymous topic clustering, and CI-enforced zero-retention tests.
+- **Trigger Safety & UGC Moderation:** ReDoS-protected customer regexes, Unicode word-boundary keyword matching (`match: "word" | "substring"`), `POST /v1/triggers/test` (`$0` dry-run), and input-only `submissionText` moderation on `POST /v1/audit`.
+- **Multi-Tier Economics & Billing:** AWS Bedrock `BNA_MODEL_TIER` (`testing` Nova Lite/Micro `$0.07–$0.15/1K`, `value` Haiku 4.5, `premium` Sonnet 4.6), automatic `cachePoint` prompt caching, per-key daily/monthly spending caps (`402`), per-chat turn caps (`429`), Stripe Billing Meters, and `/dashboard`.
+- **IaC & Automated Tests:** SST v4 ECS Fargate (`$0` NAT, pinned single task until Redis) + CloudFront HTTPS, 35+ automated unit/security/efficiency tests, AGPL-3.0 server + MIT client/shared/widget split, `TRUST_AND_SAFETY.md`, and `docs/DATA_HANDLING.md`.
 
-## Next — make it a usable product surface
+## Next Milestones
 
-1. **Verify the live pipeline.** Run with a real key (or local Ollama) and confirm
-   PASS/BLOCK/FLAG paths via `examples/client.html`. Add a deliberately unsafe prompt
-   to exercise the red-team.
-2. **Templates.** Externalize node config (prompts, models, which nodes) into a
-   session template (JSON/YAML) so an app = a template. Today the pipeline is
-   hard-wired in `session.ts`.
-3. **Auth.** Standard web auth on the WS upgrade (token → session). This is now a
-   normal problem (see DECISIONS §2), not a per-node-credential system.
-4. **Streaming.** Stream primary tokens; decide the review policy for streamed
-   output (buffer-then-review vs review-on-complete). Affects UX latency.
-5. **Persistence + scale-out.** Move conversation history + session registry to
-   Redis; run a worker pool with sticky routing. (`ioredis` not yet added.)
-6. **Dashboard.** A client that subscribes to the `flags` audit stream — real-time
-   monitoring, flag history, per-deployment sensitivity.
-
-## Later — the applications (each is a template + prompts)
-
-- **Parent Safety Chat** — kids ↔ assistant; sequence-aware red-team (grooming/topic
-  drift across messages, not just per-message); `FLAG` notifies a parent, `ESCALATE`
-  pauses. Needs cross-message memory in the evaluator.
-- **Code Writing Agent** — primary writes code; red-team checks for vulns/secrets;
-  add executor (sandboxed!) + S3 writer + deployer nodes. The executor is the one
-  place that genuinely needs hard process/sandbox isolation.
-- **Brand Persona Auditor** — red-team enforces brand voice/tone.
-- **AI Intercom (ESP32)** — only if it becomes real. Audio over a bridge; this is the
-  case that would justify turning on the MQTT escape hatch (DECISIONS §3).
-
-## Known gaps / cleanups
-
-- No tests yet.
-- No build step — dev and Docker both run via `tsx`. Add `tsc` build for prod if
-  startup time or image size matters.
-- Red-team has no memory across turns yet (needed for sequence analysis).
-- Redis service in compose is a placeholder, not wired.
-- ML-based safety (Llama Guard / embeddings) would arrive as a separate Python
-  service (DECISIONS §4), not in this backend.
+1. **Branded Custom Domain & Public Status Page:** Bind `api.bravenewagent.com` (Route 53 + ACM on SST Router) and publish `/status` uptime telemetry.
+2. **Redis-Backed State & Multi-Task Scale-Out:** Move `AnonymousChatStateStore` and `ClientRateLimiter` to Redis (keeping the same 30-min TTL and zero-chat-text invariant) so `BnaApi` can autoscale past 1 Fargate task cleanly.
+3. **Publish `@bna/shared` & `@bna/client` to npm:** Remove `"private": true` on the two MIT client packages and publish versioned releases so external apps can `npm install @bna/client` directly.
+4. **Origin-Scoped Publishable Demo Keys:** Add restricted low-rate-limit publishable keys for public sandboxes while keeping secret keys strictly server-side.
+5. **Golden Per-Template CI Eval Corpus:** Check in a curated multi-template adversarial + benign benchmark suite to track false-positive and false-negative rates across model and rule updates.

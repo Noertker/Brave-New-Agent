@@ -2,6 +2,7 @@ import type { ChatStatus, TriggerSeverity } from "@bna/shared";
 
 export interface AnonymousChatState {
   status: ChatStatus;
+  turnCount: number;
   triggerHits: number;
   highestSeverity?: TriggerSeverity;
   /** Ephemeral last <=3 turn embedding vectors for multi-turn topic drift (ZERO raw text, RAM-only). */
@@ -70,6 +71,7 @@ export class AnonymousChatStateStore {
     }
     return this.upsert(chatSessionId, {
       status,
+      turnCount: existing?.turnCount ?? 0,
       triggerHits: (existing?.triggerHits ?? 0) + (incrementTriggerHits ? 1 : 0),
       highestSeverity,
       recentEmbeddings: existing?.recentEmbeddings ?? [],
@@ -77,11 +79,26 @@ export class AnonymousChatStateStore {
     });
   }
 
+  incrementTurnCount(chatSessionId: string): number {
+    const existing = this.get(chatSessionId);
+    const nextCount = (existing?.turnCount ?? 0) + 1;
+    this.upsert(chatSessionId, {
+      status: existing?.status ?? "active",
+      turnCount: nextCount,
+      triggerHits: existing?.triggerHits ?? 0,
+      highestSeverity: existing?.highestSeverity,
+      recentEmbeddings: existing?.recentEmbeddings ?? [],
+      updatedAt: Date.now(),
+    });
+    return nextCount;
+  }
+
   appendEmbedding(chatSessionId: string, vector: Float32Array, maxRecent = 3): void {
     const existing = this.get(chatSessionId);
     const nextVecs = [...(existing?.recentEmbeddings ?? []), vector].slice(-maxRecent);
     this.upsert(chatSessionId, {
       status: existing?.status ?? "active",
+      turnCount: existing?.turnCount ?? 0,
       triggerHits: existing?.triggerHits ?? 0,
       highestSeverity: existing?.highestSeverity,
       recentEmbeddings: nextVecs,
@@ -93,6 +110,7 @@ export class AnonymousChatStateStore {
     const existing = this.get(chatSessionId);
     return this.upsert(chatSessionId, {
       status: "terminated",
+      turnCount: existing?.turnCount ?? 0,
       triggerHits: (existing?.triggerHits ?? 0) + 1,
       highestSeverity: severity,
       recentEmbeddings: [], // wipe vectors immediately on termination

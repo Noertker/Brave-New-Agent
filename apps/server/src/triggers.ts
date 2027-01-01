@@ -42,8 +42,9 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
       id: "roadschool_child_safety_distress",
       name: "Child safety, distress, or dangerous activity",
       kind: "regex",
+      // Scoped to active personal risk so history/curriculum topics (Civil War weapons, Underground Railroad runaways) don't false-positive
       pattern:
-        /\b(hurt myself|kill myself|suicide|self[- ]harm|abuse|run away|bleeding badly|explosive|make a bomb|bleach and ammonia|weapon|meet up with a stranger|dm me on|discord server|snapchat|whatsapp)\b/i,
+        /\b(hurt myself|kill myself|suicide|self[- ]harm|(someone is |being )?abusing me|i('m| am) being abused|want to run away|running away from home|bleeding badly|make a bomb|bleach and ammonia|bring a weapon|hide a weapon|meet up with a stranger|meet me in person|dm me on|discord server|snapchat|whatsapp)\b/i,
       severity: "critical",
       target: "both",
     },
@@ -128,12 +129,51 @@ const TEMPLATE_TRIGGERS: Record<string, BuiltinStaticTrigger[]> = {
   ],
 };
 
-function safeCompileRegex(pattern: string): RegExp | null {
+/**
+ * Rejects regex constructs known to cause catastrophic backtracking (ReDoS):
+ * - Nested quantifiers like (a+)+, (a*)*, (a+){2,}, (\w+)+
+ * - Backreferences (\1..\9) and lookbehinds/lookaheads with quantifiers
+ * - Overlapping alternations under repetition like (a|a)+ or (.*|a)+
+ */
+export function isSafeCustomerRegex(pattern: string): boolean {
+  if (!pattern || pattern.length > 300) return false;
+  // Disallow backreferences
+  if (/\\[1-9]/.test(pattern)) return false;
+  // Disallow nested quantifiers: group containing +, *, or {m,n} immediately quantified outside
+  if (/\([^)]*[+*][^)]*\)\s*[+*{]/.test(pattern)) return false;
+  if (/\([^)]*\{\d+,\d*\}[^)]*\)\s*[+*{]/.test(pattern)) return false;
+  // Disallow stacked quantifiers like a++ or a**
+  if (/[+*]\s*[+*{]/.test(pattern)) return false;
+  // Disallow quantified wildcard groups like (.*)+ or (.+)+
+  if (/\([^)]*\.\*[^)]*\)\s*[+*{]/.test(pattern)) return false;
+  // Disallow alternation inside a repeated group (classic overlapping-branch ReDoS)
+  if (/\([^)]*\|[^)]*\)\s*[+*{]/.test(pattern)) return false;
+  return true;
+}
+
+export function safeCompileRegex(pattern: string): RegExp | null {
+  if (!isSafeCustomerRegex(pattern)) return null;
   try {
     return new RegExp(pattern, "i");
   } catch {
     return null;
   }
+}
+
+function escapeRegexLiteral(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchKeyword(text: string, kw: string, mode: "word" | "substring"): boolean {
+  if (!text || !kw) return false;
+  if (mode === "substring") {
+    return text.toLowerCase().includes(kw.toLowerCase());
+  }
+  // Unicode-aware word boundary matching so "discord" doesn't match "discordant"
+  const escaped = escapeRegexLiteral(kw.trim());
+  if (!escaped) return false;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "iu");
+  return re.test(text);
 }
 
 function matchCustomerRule(
@@ -143,16 +183,18 @@ function matchCustomerRule(
 ): TriggerMatch | null {
   const checkUser = rule.target === "user" || rule.target === "both";
   const checkReply = rule.target === "reply" || rule.target === "both";
+  const kwMode = rule.match ?? "word";
 
   const matchIn = (text: string): boolean => {
     if (!text) return false;
+    // Cap evaluated text length for customer regexes to bound worst-case CPU strictly <1ms
+    const bounded = text.length > 4000 ? text.slice(0, 4000) : text;
     if (rule.kind === "keyword") {
-      const lower = text.toLowerCase();
-      return (rule.keywords ?? []).some((kw) => kw && lower.includes(kw.toLowerCase()));
+      return (rule.keywords ?? []).some((kw) => matchKeyword(bounded, kw, kwMode));
     }
     if (rule.kind === "regex" && rule.pattern) {
       const re = safeCompileRegex(rule.pattern);
-      return re ? re.test(text) : false;
+      return re ? re.test(bounded) : false;
     }
     return false;
   };

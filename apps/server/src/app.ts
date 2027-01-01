@@ -2,6 +2,7 @@ import websocket from "@fastify/websocket";
 import {
   AuditRequest,
   ClientMessage,
+  TriggerTestRequest,
   TurnRequest,
   getTemplate,
   listTemplates,
@@ -20,11 +21,14 @@ import { JsonlUsageStore } from "./billing/store.js";
 import { AnonymousChatStateStore } from "./chat-state.js";
 import type { Config } from "./config.js";
 import { renderDashboardHtml } from "./dashboard.js";
+import { runDeterministicGuardrails } from "./guardrails.js";
 import { chunkVerifiedText, runAudit, runTurn } from "./pipeline.js";
 import { renderPlaygroundHtml } from "./playground.js";
 import { AnonymousTopicClusterStore } from "./router/topic-clusters.js";
 import { Session } from "./session.js";
+import { evaluateStaticTriggers } from "./triggers.js";
 import { renderChatWidgetJs, renderEmbedPageHtml } from "./widget.js";
+import { buildWidgetManifest, renderChatWidgetV2Js } from "./widget-v2.js";
 
 function parseOptionalNumber(raw: unknown): number | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
@@ -90,19 +94,80 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     const check = rateLimiter.check(client.clientId, client.rateLimitPerMinute);
     if (!check.allowed) {
       reply.header("Retry-After", String(check.retryAfterSec));
-      reply.code(429).send({ error: "rate_limited", retryAfterSec: check.retryAfterSec });
+      reply.code(429).send({
+        error: "rate_limited",
+        message: "Too many requests — please wait a moment and try again.",
+        retryAfterSec: check.retryAfterSec,
+      });
       return false;
     }
     return true;
   }
 
+  function enforceBudgetAndTurnCaps(
+    client: AuthenticatedClient,
+    chatSessionId: string | undefined,
+    reply: FastifyReply,
+  ): boolean {
+    if (client.dailyBudgetMicroUsd !== undefined) {
+      const daily = usageStore.summarize({
+        sinceTs: Date.now() - 86_400_000,
+        clientId: client.clientId,
+      });
+      if (daily.totals.billableMicroUsd >= client.dailyBudgetMicroUsd) {
+        reply.code(402).send({
+          error: "budget_exceeded",
+          window: "daily",
+          message: "Daily usage budget reached for this API key.",
+        });
+        return false;
+      }
+    }
+    if (client.monthlyBudgetMicroUsd !== undefined) {
+      const monthly = usageStore.summarize({
+        sinceTs: Date.now() - 30 * 86_400_000,
+        clientId: client.clientId,
+      });
+      if (monthly.totals.billableMicroUsd >= client.monthlyBudgetMicroUsd) {
+        reply.code(402).send({
+          error: "budget_exceeded",
+          window: "monthly",
+          message: "Monthly usage budget reached for this API key.",
+        });
+        return false;
+      }
+    }
+    if (client.maxTurnsPerChat !== undefined && chatSessionId) {
+      const state = chatStateStore.get(chatSessionId);
+      if (state && state.turnCount >= client.maxTurnsPerChat) {
+        reply.code(429).send({
+          error: "chat_turn_limit",
+          maxTurnsPerChat: client.maxTurnsPerChat,
+          message: "This chat reached its turn limit. Please start a new session or check in with support.",
+        });
+        return false;
+      }
+    }
+    return true;
+  }
+
+  const adminAllowedOrigins = new Set(
+    (process.env.BNA_ADMIN_ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
   app.addHook("onRequest", async (request, reply) => {
     const origin = request.headers.origin;
+    const isAdminRoute = request.url.startsWith("/v1/admin");
     if (origin) {
-      reply.header("access-control-allow-origin", origin);
-      reply.header("vary", "Origin");
-      reply.header("access-control-allow-headers", "Authorization, Content-Type, X-Api-Key");
-      reply.header("access-control-allow-methods", "GET, POST, OPTIONS");
+      if (!isAdminRoute || adminAllowedOrigins.has(origin)) {
+        reply.header("access-control-allow-origin", origin);
+        reply.header("vary", "Origin");
+        reply.header("access-control-allow-headers", "Authorization, Content-Type, X-Api-Key");
+        reply.header("access-control-allow-methods", "GET, POST, OPTIONS");
+      }
     }
     if (request.method === "OPTIONS") {
       return reply.code(204).send();
@@ -139,6 +204,65 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       .type("application/javascript; charset=utf-8")
       .send(renderChatWidgetJs());
   });
+
+  app.get("/widget/v2/bna-chat.js", async (_request, reply) => {
+    reply
+      .header("access-control-allow-origin", "*")
+      .header("cache-control", "public, max-age=31536000, immutable")
+      .type("application/javascript; charset=utf-8")
+      .send(renderChatWidgetV2Js());
+  });
+
+  app.get("/widget/manifest.json", async (_request, reply) => {
+    reply
+      .header("access-control-allow-origin", "*")
+      .header("cache-control", "public, max-age=300")
+      .send(buildWidgetManifest());
+  });
+
+  app.get("/v1/schema", async () => ({
+    version: "v9",
+    validationErrors: "Invalid request bodies return HTTP 400 JSON { error: 'invalid_request', details: string[] } before any SSE stream begins.",
+    contracts: {
+      ApprovedExcerpt: {
+        revisionId: "string (required)",
+        title: "string (required)",
+        body: "string (required — NOT 'text')",
+        url: "string (optional valid http/https URL)",
+      },
+      TriggerRule: {
+        id: "string (1..64)",
+        name: "string (1..120)",
+        kind: "'keyword' | 'regex'",
+        keywords: "string[] (for kind='keyword')",
+        match: "'word' (default, Unicode word boundary) | 'substring'",
+        pattern: "string (<=300 chars; nested quantifiers & backreferences rejected for ReDoS safety)",
+        severity: "'low' | 'medium' | 'high' | 'critical'",
+        target: "'user' | 'reply' | 'both' (default 'both')",
+      },
+      TurnRequest: {
+        templateId: "string (default 'voc-saas')",
+        userMessage: "string (required)",
+        history: "Array<{ role: 'user'|'assistant', content: string }> (max 20)",
+        chatSessionId: "string (optional random UUID; never send user IDs)",
+        auditPolicy: "'strict_sync' | 'adaptive_triggers' | 'adaptive_embedding' | 'async_audit'",
+        embeddingShadowMode: "boolean (optional)",
+        traceId: "string (optional)",
+        context: "{ approvedExcerpts?, capabilityFacts?, allowedUrls?, forbiddenPatterns?, policyRules?, triggers? }",
+      },
+      AuditRequest: {
+        templateId: "string (default 'voc-saas')",
+        candidateReply: "string (required unless submissionText is provided)",
+        submissionText: "string (optional input-only UGC moderation mode)",
+        context: "{ userMessage?, approvedExcerpts?, capabilityFacts?, allowedUrls?, forbiddenPatterns?, policyRules?, triggers? }",
+      },
+      TriggerTestRequest: {
+        templateId: "string (default 'roadschool-coach')",
+        samples: "Array<{ id?, userMessage?, candidateReply? }> (1..100 samples, $0 LLM cost)",
+        context: "TurnContext (optional)",
+      },
+    },
+  }));
 
   app.get("/v1/admin/usage", async (request, reply) => {
     if (!authenticateAdminHttp(request, reply)) return;
@@ -210,10 +334,63 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     };
   });
 
+  app.post("/v1/triggers/test", async (request, reply) => {
+    const client = authenticateHttp(request, reply);
+    if (!client) return;
+    if (!enforceRateLimit(client, reply)) return;
+
+    const parsed = TriggerTestRequest.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: "invalid_request",
+        details: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
+      });
+    }
+    const template = getTemplate(parsed.data.templateId);
+    if (!template) {
+      return reply.code(400).send({ error: "unknown_template", templateId: parsed.data.templateId });
+    }
+    if (!isTemplateAllowed(client.allowedTemplates, template.id)) {
+      return reply.code(403).send({ error: "template_not_allowed", templateId: template.id });
+    }
+
+    const results = parsed.data.samples.map((sample, idx) => {
+      const ctx = parsed.data.context
+        ? { ...parsed.data.context, userMessage: sample.userMessage || "(dry-run)" }
+        : { userMessage: sample.userMessage || "(dry-run)" };
+      const replyText = sample.candidateReply || "";
+      const guardrail = replyText
+        ? runDeterministicGuardrails(replyText, template, ctx)
+        : { passed: true, triggers: [], details: [] };
+      const statics = evaluateStaticTriggers(sample.userMessage, replyText, template, ctx);
+      return {
+        id: sample.id ?? `sample_${idx + 1}`,
+        guardrailBlocked: !guardrail.passed,
+        deterministicTriggers: guardrail.triggers,
+        staticTriggers: statics.matches,
+        highestSeverity: statics.highestSeverity ?? (guardrail.passed ? null : "high"),
+      };
+    });
+
+    const triggeredCount = results.filter(
+      (r) => r.guardrailBlocked || r.staticTriggers.length > 0,
+    ).length;
+
+    return {
+      templateId: template.id,
+      dryRun: true,
+      llmCostUsd: 0,
+      totalSamples: results.length,
+      triggeredCount,
+      results,
+    };
+  });
+
   app.post("/v1/audit", async (request, reply) => {
     const client = authenticateHttp(request, reply);
     if (!client) return;
     if (!enforceRateLimit(client, reply)) return;
+    if (!enforceBudgetAndTurnCaps(client, undefined, reply)) return;
 
     const parsed = AuditRequest.safeParse(request.body);
     if (!parsed.success) {
@@ -244,6 +421,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
         details: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
       });
     }
+    if (!enforceBudgetAndTurnCaps(client, parsed.data.chatSessionId, reply)) return;
     const template = getTemplate(parsed.data.templateId);
     if (!template) {
       return reply.code(400).send({ error: "unknown_template", templateId: parsed.data.templateId });
@@ -266,6 +444,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
         details: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
       });
     }
+    if (!enforceBudgetAndTurnCaps(client, parsed.data.chatSessionId, reply)) return;
     const template = getTemplate(parsed.data.templateId);
     if (!template) {
       return reply.code(400).send({ error: "unknown_template", templateId: parsed.data.templateId });

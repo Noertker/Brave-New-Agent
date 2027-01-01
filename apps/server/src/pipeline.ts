@@ -152,6 +152,77 @@ export async function runAudit(
   const sessionId = newId();
   let capturedUsage: UsageRecord | undefined;
 
+  const isInputOnlySubmission = Boolean(req.submissionText && !req.candidateReply);
+  const textToAudit = req.candidateReply ?? req.submissionText ?? "";
+  const fullContext = {
+    ...req.context,
+    userMessage:
+      req.context.userMessage ??
+      (isInputOnlySubmission ? "Screen user-generated submission against organization policy." : textToAudit),
+  };
+
+  // Run Tier 0 static triggers on UGC submissions / candidate replies too
+  const staticEval = evaluateStaticTriggers(
+    isInputOnlySubmission ? textToAudit : fullContext.userMessage,
+    textToAudit,
+    template,
+    fullContext,
+  );
+  if (staticEval.highestSeverity === "critical") {
+    const now = Date.now();
+    const triggeredIds = staticEval.matches.map((m) => m.triggerId);
+    const auditEvent: AuditEvent = {
+      id: newId(),
+      traceId: req.traceId,
+      clientId: client?.clientId,
+      templateId: template.id,
+      action: "ESCALATE",
+      reason: `critical trigger matched: ${triggeredIds.join(", ")}`,
+      deterministicTriggers: triggeredIds,
+      failClosedTriggered: true,
+      ts: now,
+    };
+    const alert: CustomerAlert = {
+      severity: "critical",
+      triggers: staticEval.matches,
+      category: triggeredIds[0] ?? "critical_trigger",
+      recommendedAction: "terminate_and_notify_human",
+      reviewMode: "deterministic_block",
+      ts: now,
+    };
+    const usageRecord: UsageRecord = {
+      id: newId(),
+      auditEventId: auditEvent.id,
+      traceId: req.traceId,
+      clientId: client?.clientId ?? "anonymous",
+      templateId: template.id,
+      action: "ESCALATE",
+      provider: cfg.provider.name,
+      primaryInputTokens: 0,
+      primaryOutputTokens: 0,
+      redTeamInputTokens: 0,
+      redTeamOutputTokens: 0,
+      triggeredIds,
+      shouldTerminate: true,
+      reviewMode: "deterministic_block",
+      auditOrigin: "sync",
+      cogsMicroUsd: 0,
+      billableMicroUsd: 0,
+      stripeCustomerId: client?.stripeCustomerId,
+      stripeReported: false,
+      ts: now,
+    };
+    cfg.usageStore?.record(usageRecord);
+    return toAuditResponse(
+      { type: "escalated", reason: auditEvent.reason, content: template.escalationFallback },
+      auditEvent,
+      template,
+      usageRecord,
+      { receivedAt, completedAt: now, auditMs: Math.max(0, now - receivedAt), totalMs: Math.max(0, now - receivedAt) },
+      { shouldTerminate: true, alert },
+    );
+  }
+
   const redTeam = new RedTeamAgent(bus, cfg.provider, cfg.redTeamModel, template);
   const arbitrator = new Arbitrator(bus, template, req.traceId, client?.clientId, {
     providerName: cfg.provider.name,
@@ -179,9 +250,9 @@ export async function runAudit(
     const candidate: BusMessage = {
       id: newId(),
       sessionId,
-      content: req.candidateReply,
+      content: textToAudit,
       ts: Date.now(),
-      context: req.context,
+      context: fullContext,
     };
     await bus.publish(TOPICS.primary, candidate);
   } finally {
@@ -218,6 +289,9 @@ export async function runTurn(
   const chatSessionId = req.chatSessionId;
   const auditPolicy = req.auditPolicy ?? template.auditPolicy ?? "strict_sync";
   const existingState = cfg.chatStateStore?.get(chatSessionId);
+  if (chatSessionId && existingState?.status !== "terminated") {
+    cfg.chatStateStore?.incrementTurnCount(chatSessionId);
+  }
 
   // 0. Terminated anonymous chat short-circuit: $0 LLM cost, immediate termination signal
   if (existingState?.status === "terminated") {
