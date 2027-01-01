@@ -318,34 +318,74 @@ export function isSafeCustomerRegex(pattern: string): boolean {
   return !inCharClass && stack.length === 1;
 }
 
+export interface TriggerValidationError {
+  triggerId: string;
+  reason: string;
+}
+
+function compileRe2WithError(pattern: string): { matcher: SafeRegexMatcher | null; error?: string } {
+  if (!pattern) return { matcher: null, error: "regex pattern is required" };
+  if (pattern.length > MAX_CUSTOMER_REGEX_LENGTH) {
+    return { matcher: null, error: `regex pattern exceeds ${MAX_CUSTOMER_REGEX_LENGTH} character limit` };
+  }
+  try {
+    const translated = RE2JS.translateRegExp(pattern);
+    const re = RE2JS.compile(translated, RE2JS.CASE_INSENSITIVE);
+    if (re.programSize() > MAX_RE2_PROGRAM_SIZE) {
+      return {
+        matcher: null,
+        error: `regex pattern is too complex (RE2 program size ${re.programSize()} exceeds limit ${MAX_RE2_PROGRAM_SIZE})`,
+      };
+    }
+    return { matcher: re };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "unsupported or malformed regular expression";
+    return {
+      matcher: null,
+      error: `unsupported by RE2 linear-time engine (backreferences and lookarounds are not supported): ${detail}`,
+    };
+  }
+}
+
 /**
- * Compiles a validated customer regex using Google's linear-time RE2 engine (`re2js`),
+ * Validates customer-supplied trigger rules against the linear-time RE2 compiler so
+ * unsupported constructs (backreferences, lookaheads/lookbehinds, malformed regexes)
+ * fail loudly with HTTP 400 naming the trigger id instead of silently failing to match.
+ */
+export function validateCustomerTriggers(triggers?: TriggerRule[]): TriggerValidationError[] {
+  if (!triggers || triggers.length === 0) return [];
+  const errors: TriggerValidationError[] = [];
+  for (const rule of triggers) {
+    if (rule.kind !== "regex") continue;
+    const res = compileRe2WithError(rule.pattern ?? "");
+    if (!res.matcher) {
+      errors.push({
+        triggerId: rule.id,
+        reason: res.error ?? "invalid regex pattern",
+      });
+    }
+  }
+  return errors;
+}
+
+/**
+ * Compiles a customer regex using Google's linear-time RE2 engine (`re2js`),
  * guaranteeing O(n) execution with zero catastrophic backtracking.
+ * Safety relies on RE2 directly — not on heuristic pattern blocklists.
  */
 export function safeCompileRegex(pattern: string): SafeRegexMatcher | null {
   if (compiledCustomerRegexCache.has(pattern)) {
     return compiledCustomerRegexCache.get(pattern) ?? null;
   }
 
-  let compiled: SafeRegexMatcher | null = null;
-  if (isSafeCustomerRegex(pattern)) {
-    try {
-      const translated = RE2JS.translateRegExp(pattern);
-      const re = RE2JS.compile(translated, RE2JS.CASE_INSENSITIVE);
-      if (re.programSize() <= MAX_RE2_PROGRAM_SIZE) {
-        compiled = re;
-      }
-    } catch {
-      compiled = null;
-    }
-  }
+  const { matcher } = compileRe2WithError(pattern);
 
   if (compiledCustomerRegexCache.size >= REGEX_CACHE_LIMIT) {
     const oldestKey = compiledCustomerRegexCache.keys().next().value;
     if (oldestKey !== undefined) compiledCustomerRegexCache.delete(oldestKey);
   }
-  compiledCustomerRegexCache.set(pattern, compiled);
-  return compiled;
+  compiledCustomerRegexCache.set(pattern, matcher);
+  return matcher;
 }
 
 function escapeRegexLiteral(literal: string): string {

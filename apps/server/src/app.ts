@@ -26,7 +26,7 @@ import { chunkVerifiedText, runAudit, runTurn } from "./pipeline.js";
 import { renderPlaygroundHtml } from "./playground.js";
 import { AnonymousTopicClusterStore } from "./router/topic-clusters.js";
 import { Session } from "./session.js";
-import { evaluateStaticTriggers } from "./triggers.js";
+import { evaluateStaticTriggers, validateCustomerTriggers } from "./triggers.js";
 import { renderChatWidgetJs, renderEmbedPageHtml } from "./widget.js";
 import { buildWidgetManifest, renderChatWidgetV2Js } from "./widget-v2.js";
 
@@ -334,6 +334,21 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     };
   });
 
+  function enforceValidTriggers(
+    triggers: Parameters<typeof validateCustomerTriggers>[0],
+    reply: FastifyReply,
+  ): boolean {
+    const errors = validateCustomerTriggers(triggers);
+    if (errors.length === 0) return true;
+    const details = errors.map((e) => `trigger "${e.triggerId}": ${e.reason}`);
+    reply.code(400).send({
+      error: "invalid_trigger_pattern",
+      message: `Invalid customer regex trigger(s): ${details.join("; ")}`,
+      details,
+    });
+    return false;
+  }
+
   app.post("/v1/triggers/test", async (request, reply) => {
     const client = authenticateHttp(request, reply);
     if (!client) return;
@@ -346,6 +361,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
         details: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
       });
     }
+    if (!enforceValidTriggers(parsed.data.context?.triggers, reply)) return;
     const template = getTemplate(parsed.data.templateId);
     if (!template) {
       return reply.code(400).send({ error: "unknown_template", templateId: parsed.data.templateId });
@@ -406,6 +422,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     if (!isTemplateAllowed(client.allowedTemplates, template.id)) {
       return reply.code(403).send({ error: "template_not_allowed", templateId: template.id });
     }
+    if (!enforceValidTriggers(parsed.data.context?.triggers, reply)) return;
     return runAudit(resolvedCfg, parsed.data, template, client);
   });
 
@@ -429,6 +446,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     if (!isTemplateAllowed(client.allowedTemplates, template.id)) {
       return reply.code(403).send({ error: "template_not_allowed", templateId: template.id });
     }
+    if (!enforceValidTriggers(parsed.data.context?.triggers, reply)) return;
     return runTurn(resolvedCfg, parsed.data, template, client);
   });
 
@@ -452,6 +470,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     if (!isTemplateAllowed(client.allowedTemplates, template.id)) {
       return reply.code(403).send({ error: "template_not_allowed", templateId: template.id });
     }
+    if (!enforceValidTriggers(parsed.data.context?.triggers, reply)) return;
 
     const origin = request.headers.origin;
     reply.hijack();
@@ -561,6 +580,14 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
         }
         try {
           const parsed = ClientMessage.parse(JSON.parse(raw.toString()));
+          const triggerErrors = validateCustomerTriggers(parsed.context?.triggers);
+          if (triggerErrors.length > 0) {
+            send({
+              type: "error",
+              message: `invalid trigger pattern: ${triggerErrors.map((e) => `${e.triggerId} (${e.reason})`).join("; ")}`,
+            });
+            return;
+          }
           await session.submitInput(parsed.content, parsed.context);
         } catch (err) {
           send({ type: "error", message: err instanceof Error ? err.message : "bad message" });
