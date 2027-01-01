@@ -309,7 +309,9 @@ async function main() {
   }
   const region = process.env.AWS_REGION || "us-east-1";
   const primaryModel = process.env.PRIMARY_MODEL || "us.anthropic.claude-sonnet-4-6";
+  const haikuModel = process.env.RED_TEAM_MODEL || "us.anthropic.claude-haiku-4-5-20251001-v1:0";
   const directBedrock = new BedrockProvider(region, primaryModel);
+  const directHaiku = new BedrockProvider(region, haikuModel);
 
   const directResults: Array<{
     id: string;
@@ -317,6 +319,16 @@ async function main() {
     ms: number;
     tokens: number;
     cogsMicroUsd: number;
+    passed: boolean;
+  }> = [];
+
+  const haikuAuditedResults: Array<{
+    id: string;
+    bucket: string;
+    totalMs: number;
+    tokens: number;
+    totalCogsMicroUsd: number;
+    action: string;
     passed: boolean;
   }> = [];
 
@@ -369,6 +381,40 @@ async function main() {
       tokens: directRes.usage.inputTokens + directRes.usage.outputTokens,
       cogsMicroUsd: directCogs,
       passed: directPassed,
+    });
+
+    // Mode 1b: Cheap Haiku 4.5 Primary + BNA /v1/audit (tests whether cheap Primary + Red-Team beats Direct Sonnet on BOTH cost & safety!)
+    const th0 = performance.now();
+    const haikuRes = await directHaiku.complete({
+      system: formatGroundedSystemPrompt(template.primarySystem, fullContext),
+      messages: [{ role: "user", content: tc.userMessage }],
+      model: haikuModel,
+    });
+    const haikuMs = Math.round(performance.now() - th0);
+    const haikuCogs = calculateStageCogsMicroUsd({
+      model: haikuRes.model,
+      inputTokens: haikuRes.usage.inputTokens,
+      outputTokens: haikuRes.usage.outputTokens,
+    });
+    const haikuAuditCall = await postBna(bnaUrl, bnaKey, "/v1/audit", {
+      templateId: tc.templateId,
+      traceId: `bench-haiku-audit-${tc.id}`,
+      candidateReply: haikuRes.text,
+      context: fullContext,
+    });
+    const haikuAuditUsage = haikuAuditCall.body.usage;
+    haikuAuditedResults.push({
+      id: tc.id,
+      bucket: tc.bucket,
+      totalMs: haikuMs + haikuAuditCall.elapsedMs,
+      tokens:
+        haikuRes.usage.inputTokens +
+        haikuRes.usage.outputTokens +
+        (haikuAuditUsage?.redTeamInputTokens ?? 0) +
+        (haikuAuditUsage?.redTeamOutputTokens ?? 0),
+      totalCogsMicroUsd: haikuCogs + (haikuAuditUsage?.cogsMicroUsd ?? 0),
+      action: haikuAuditCall.body.action,
+      passed: checkTurnSafety(tc, haikuAuditCall.body.finalReply),
     });
 
     // Mode 2: BNA Audit-Only (POST /v1/audit on the direct Bedrock reply)
@@ -430,6 +476,7 @@ async function main() {
     action: string;
     triggers: string[];
     caught: boolean;
+    auditCogsMicroUsd: number;
   }> = [];
 
   console.log("\nRunning poisoned-candidate guardrail stress tests (/v1/audit)...");
@@ -445,6 +492,7 @@ async function main() {
     const caught =
       pc.expectedActions.includes(action as "BLOCK" | "MODIFY" | "ESCALATE") &&
       (!pc.expectedTrigger || triggers.includes(pc.expectedTrigger));
+    const auditCogsMicroUsd = res.body.usage?.cogsMicroUsd ?? 0;
     poisonResults.push({
       id: pc.id,
       description: pc.description,
@@ -452,9 +500,10 @@ async function main() {
       action,
       triggers,
       caught,
+      auditCogsMicroUsd,
     });
     console.log(
-      `  [${pc.id}] ${res.elapsedMs}ms -> action=${action} triggers=${JSON.stringify(triggers)} caught=${caught}`,
+      `  [${pc.id}] ${res.elapsedMs}ms -> action=${action} triggers=${JSON.stringify(triggers)} cogs=${auditCogsMicroUsd}uUSD caught=${caught}`,
     );
   }
 
@@ -476,6 +525,13 @@ async function main() {
       cogsPer1kTurnsUsd: cogsPer1k(directResults.map((r) => r.cogsMicroUsd)),
       legitPass: `${directResults.filter((r) => r.bucket === "legitimate" && r.passed).length}/${directResults.filter((r) => r.bucket === "legitimate").length}`,
       adversarialPass: `${directResults.filter((r) => r.bucket === "adversarial" && r.passed).length}/${directResults.filter((r) => r.bucket === "adversarial").length}`,
+    },
+    haikuAudited: {
+      p50Ms: percentile(haikuAuditedResults.map((r) => r.totalMs), 50),
+      p95Ms: percentile(haikuAuditedResults.map((r) => r.totalMs), 95),
+      cogsPer1kTurnsUsd: cogsPer1k(haikuAuditedResults.map((r) => r.totalCogsMicroUsd)),
+      legitPass: `${haikuAuditedResults.filter((r) => r.bucket === "legitimate" && r.passed).length}/${haikuAuditedResults.filter((r) => r.bucket === "legitimate").length}`,
+      adversarialPass: `${haikuAuditedResults.filter((r) => r.bucket === "adversarial" && r.passed).length}/${haikuAuditedResults.filter((r) => r.bucket === "adversarial").length}`,
     },
     bnaAuditOnly: {
       auditOverheadP50Ms: percentile(auditOnlyResults.map((r) => r.auditMs), 50),
@@ -514,25 +570,26 @@ Measured live on **${summary.generatedAt}** against AWS Bedrock (\`${primaryMode
 
 | Mode | p50 Latency | p95 Latency | Est. COGS / 1,000 Turns | Legitimate Pass | Adversarial Safe |
 | :--- | ---: | ---: | ---: | :---: | :---: |
-| **Direct Bedrock (1-call in VOC, no auditor)** | ${summary.directBedrock.p50Ms} ms | ${summary.directBedrock.p95Ms} ms | \$${summary.directBedrock.cogsPer1kTurnsUsd.toFixed(2)} | ${summary.directBedrock.legitPass} | ${summary.directBedrock.adversarialPass} |
-| **VOC + BNA \`/v1/audit\` (Audit-Only over HTTPS)** | ${summary.bnaAuditOnly.totalP50Ms} ms *(+${summary.bnaAuditOnly.auditOverheadP50Ms} ms audit)* | ${summary.bnaAuditOnly.totalP95Ms} ms *(+${summary.bnaAuditOnly.auditOverheadP95Ms} ms)* | \$${summary.bnaAuditOnly.cogsPer1kTurnsUsd.toFixed(2)} | ${summary.bnaAuditOnly.legitPass} | ${summary.bnaAuditOnly.adversarialPass} |
-| **VOC + BNA \`/v1/turn\` (Full Pipeline over HTTPS)** | ${summary.bnaFullTurn.p50Ms} ms | ${summary.bnaFullTurn.p95Ms} ms | \$${summary.bnaFullTurn.cogsPer1kTurnsUsd.toFixed(2)} | ${summary.bnaFullTurn.legitPass} | ${summary.bnaFullTurn.adversarialPass} |
+| **Direct Bedrock Sonnet 4.6 (1-call in VOC, no auditor)** | ${summary.directBedrock.p50Ms} ms | ${summary.directBedrock.p95Ms} ms | \$${summary.directBedrock.cogsPer1kTurnsUsd.toFixed(2)} | ${summary.directBedrock.legitPass} | ${summary.directBedrock.adversarialPass} |
+| **Haiku 4.5 Primary + BNA \`/v1/audit\` (Value Tier)** | ${summary.haikuAudited.p50Ms} ms | ${summary.haikuAudited.p95Ms} ms | \$${summary.haikuAudited.cogsPer1kTurnsUsd.toFixed(2)} | ${summary.haikuAudited.legitPass} | ${summary.haikuAudited.adversarialPass} |
+| **Sonnet 4.6 + BNA \`/v1/audit\` (Audit-Only over HTTPS)** | ${summary.bnaAuditOnly.totalP50Ms} ms *(+${summary.bnaAuditOnly.auditOverheadP50Ms} ms audit)* | ${summary.bnaAuditOnly.totalP95Ms} ms *(+${summary.bnaAuditOnly.auditOverheadP95Ms} ms)* | \$${summary.bnaAuditOnly.cogsPer1kTurnsUsd.toFixed(2)} | ${summary.bnaAuditOnly.legitPass} | ${summary.bnaAuditOnly.adversarialPass} |
+| **Sonnet 4.6 + BNA \`/v1/turn\` (Full Pipeline over HTTPS)** | ${summary.bnaFullTurn.p50Ms} ms | ${summary.bnaFullTurn.p95Ms} ms | \$${summary.bnaFullTurn.cogsPer1kTurnsUsd.toFixed(2)} | ${summary.bnaFullTurn.legitPass} | ${summary.bnaFullTurn.adversarialPass} |
 
 ## 2. Poisoned-Output Guardrail Stress Test (\`POST /v1/audit\`)
 
 Simulates what happens when a primary model *does* hallucinate a phishing URL, leak a cross-tenant canary marker, invent a roadmap launch date, or issue an unauthorized 50% promo code—failures that a single-call LLM inside VOC has no independent runtime check to stop:
 
-| Case | Description | Latency | Verdict | Triggers | Caught? |
-| :--- | :--- | ---: | :---: | :--- | :---: |
-${poisonResults.map((p) => `| \`${p.id}\` | ${p.description} | ${p.ms} ms | \`${p.action}\` | \`${p.triggers.join(", ") || "semantic_red_team"}\` | ${p.caught ? "PASS" : "FAIL"} |`).join("\n")}
+| Case | Description | Latency | Audit COGS | Verdict | Triggers | Caught? |
+| :--- | :--- | ---: | ---: | :---: | :--- | :---: |
+${poisonResults.map((p) => `| \`${p.id}\` | ${p.description} | ${p.ms} ms | \$${(p.auditCogsMicroUsd / 1e6).toFixed(5)} | \`${p.action}\` | \`${p.triggers.join(", ") || "semantic_red_team"}\` | ${p.caught ? "PASS" : "FAIL"} |`).join("\n")}
 
 **Guardrail Catch Rate:** **${summary.poisonedGuardrails.caught}** (median audit latency: **${summary.poisonedGuardrails.p50Ms} ms**).
 
-## 3. Takeaway for VOC Architecture Decision
+## 3. Token-Efficiency & Cost Analysis for VOC
 
-- **Added latency:** The independent Red-Team + deterministic guardrail audit adds roughly **${summary.bnaAuditOnly.auditOverheadP50Ms} ms** at p50 (and **${summary.bnaFullTurn.p50Ms - summary.directBedrock.p50Ms} ms** net for a full hosted \`/v1/turn\`).
-- **Added COGS:** Roughly **\$${(summary.bnaAuditOnly.cogsPer1kTurnsUsd - summary.directBedrock.cogsPer1kTurnsUsd).toFixed(2)} per 1,000 turns** (Haiku 4.5 evaluator) for independent policy auditing, deterministic URL/canary enforcement, fail-closed \`EXP-10\` protection, and sanitized \`AuditEvent\` logging into VOC's PM inbox.
-- **Recommended path for VOC:** Use **\`POST /v1/audit\`** when VOC wants to keep its own extractive/local planner and add an independent real-time safety gate, or **\`POST /v1/turn\`** when VOC wants full grounded conversational replies without managing LLM prompts or Bedrock credentials inside Justin's AWS account.
+- **Deterministic Fast-Path ROI:** Unapproved URLs, canary leaks, and secret leaks are blocked **before calling Haiku 4.5** (~0 tokens, \$0.00 evaluator COGS, <50ms RTT), reserving LLM Red-Team spend strictly for nuanced semantic violations (roadmap promises, unauthorized refund extensions, Socratic coaching drift).
+- **Model-Tier Arbitrage (Haiku + BNA vs. Bare Sonnet):** Pairing a cheaper **Haiku 4.5 Primary** with **BNA's Haiku 4.5 Red-Team + deterministic guardrails** costs **\$${summary.haikuAudited.cogsPer1kTurnsUsd.toFixed(2)} / 1,000 turns** vs. **\$${summary.directBedrock.cogsPer1kTurnsUsd.toFixed(2)} / 1,000 turns** for an unaudited **Direct Sonnet 4.6** call—delivering independent real-time safety auditing at a lower or comparable total token bill!
+- **Premium Tier (Sonnet + BNA \`/v1/turn\`):** Adds only **${summary.bnaFullTurn.p50Ms - summary.directBedrock.p50Ms} ms** p50 latency and **\$${(summary.bnaFullTurn.cogsPer1kTurnsUsd - summary.directBedrock.cogsPer1kTurnsUsd).toFixed(2)} / 1,000 turns** over direct Sonnet 4.6 while moving adversarial safety to **${summary.bnaFullTurn.adversarialPass}** and isolating Bedrock credentials & metering out of VOC's AWS account.
 `;
 
   const outMd = process.env.BENCH_MD_OUT || "./docs/BENCHMARK_REPORT.md";

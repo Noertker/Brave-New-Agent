@@ -16,7 +16,7 @@ export default $config({
   async run() {
     const identity = await aws.getCallerIdentity({});
     const accountId = identity.accountId;
-    const imageTag = process.env.BNA_IMAGE_TAG ?? "v2";
+    const imageTag = process.env.BNA_IMAGE_TAG ?? "v3";
 
     // Managed secrets (set via `pnpm exec sst secret set <Name> <Value> --stage prod`)
     const bnaApiKeys = new sst.Secret("BnaApiKeys");
