@@ -136,10 +136,10 @@ export class Arbitrator extends AgentNode {
                   outputTokens: 0,
                 })
               : 0;
-          const cogsMicroUsd =
-            calculateStageCogsMicroUsd(primaryUsage) +
-            calculateStageCogsMicroUsd(redTeamUsage) +
-            embeddingCogsMicroUsd;
+          const primaryCogsMicroUsd = calculateStageCogsMicroUsd(primaryUsage);
+          const safetyOverheadMicroUsd =
+            calculateStageCogsMicroUsd(redTeamUsage) + embeddingCogsMicroUsd;
+          const cogsMicroUsd = primaryCogsMicroUsd + safetyOverheadMicroUsd;
           const billableMicroUsd = calculateBillableMicroUsd(cogsMicroUsd, {
             billingMode: this.billing?.client?.billingMode ?? "markup",
             markupMultiplier: this.billing?.client?.markupMultiplier ?? 3,
@@ -176,6 +176,8 @@ export class Arbitrator extends AgentNode {
             reviewMode: telemetry?.reviewMode,
             auditOrigin: telemetry?.auditOrigin ?? "sync",
             cogsMicroUsd,
+            primaryCogsMicroUsd,
+            safetyOverheadMicroUsd,
             billableMicroUsd,
             stripeCustomerId: this.billing?.client?.stripeCustomerId,
             stripeReported: false,

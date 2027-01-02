@@ -179,6 +179,17 @@ describe("Issue #2: Durable Usage Ledger, O(1) Budget Counters & Bounded RAM", (
       const summary = store2.summarize();
       assert.equal(summary.totals.turns, 1);
       assert.equal(summary.totals.stripeReportedCount, 1);
+      assert.ok(summary.totals.primaryCogsMicroUsd > 0, "tracks baseline Primary agent COGS");
+      assert.ok(summary.totals.safetyOverheadMicroUsd > 0, "tracks marginal BNA safety overhead COGS");
+      assert.equal(
+        summary.totals.primaryCogsMicroUsd + summary.totals.safetyOverheadMicroUsd,
+        summary.totals.cogsMicroUsd,
+      );
+      assert.ok(summary.totals.safetyOverheadPct > 0);
+
+      const dashRes = await app2.inject({ method: "GET", url: "/dashboard" });
+      assert.equal(dashRes.statusCode, 200);
+      assert.ok(dashRes.body.includes("BNA Safety Overhead"));
 
       const res2 = await app2.inject({
         method: "POST",

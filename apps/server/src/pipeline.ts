@@ -131,6 +131,8 @@ function toAuditResponse(
           cacheWriteInputTokens: usageRecord.cacheWriteInputTokens,
           embeddingTokens: usageRecord.embeddingTokens,
           cogsMicroUsd: usageRecord.cogsMicroUsd,
+          primaryCogsMicroUsd: usageRecord.primaryCogsMicroUsd,
+          safetyOverheadMicroUsd: usageRecord.safetyOverheadMicroUsd,
           billableMicroUsd: usageRecord.billableMicroUsd,
         }
       : undefined,

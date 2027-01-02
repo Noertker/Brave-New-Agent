@@ -242,6 +242,8 @@ export class AsyncReviewCoordinator {
       reviewMode: "async_security_team",
       auditOrigin: "async_delayed",
       cogsMicroUsd,
+      primaryCogsMicroUsd: 0,
+      safetyOverheadMicroUsd: cogsMicroUsd,
       billableMicroUsd,
       stripeCustomerId: latest.client?.stripeCustomerId,
       stripeReported: false,

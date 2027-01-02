@@ -317,6 +317,10 @@ export const UsageRecord = z.object({
   auditOrigin: z.enum(["sync", "async_delayed"]).optional(),
   /** Underlying LLM inference cost in micro-USD (1_000_000 = $1.00). */
   cogsMicroUsd: z.number().int().nonnegative(),
+  /** Baseline COGS of the Primary response agent alone (excluding BNA safety layer). */
+  primaryCogsMicroUsd: z.number().int().nonnegative().optional(),
+  /** Marginal COGS added by BNA's Trust & Safety layer (Security Team LLM + Titan embeddings). */
+  safetyOverheadMicroUsd: z.number().int().nonnegative().optional(),
   /** Customer billable amount in micro-USD (1_000_000 = $1.00). */
   billableMicroUsd: z.number().int().nonnegative(),
   stripeCustomerId: z.string().optional(),
@@ -413,6 +417,8 @@ export const AuditResponse = z.object({
       cacheWriteInputTokens: z.number().int().nonnegative().optional(),
       embeddingTokens: z.number().int().nonnegative().optional(),
       cogsMicroUsd: z.number().int().nonnegative(),
+      primaryCogsMicroUsd: z.number().int().nonnegative().optional(),
+      safetyOverheadMicroUsd: z.number().int().nonnegative().optional(),
       billableMicroUsd: z.number().int().nonnegative(),
     })
     .optional(),

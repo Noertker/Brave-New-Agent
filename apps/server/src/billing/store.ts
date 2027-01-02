@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { UsageRecord, type VerdictAction } from "@bna/shared";
-import { microUsdToUsd } from "./pricing.js";
+import { calculateStageCogsMicroUsd, microUsdToUsd } from "./pricing.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -20,8 +20,15 @@ export interface ClientUsageSummary {
   redTeamOutputTokens: number;
   totalTokens: number;
   cogsMicroUsd: number;
+  primaryCogsMicroUsd: number;
+  safetyOverheadMicroUsd: number;
   billableMicroUsd: number;
   cogsUsd: number;
+  primaryCogsUsd: number;
+  safetyOverheadUsd: number;
+  safetyOverheadPct: number;
+  safetyOverheadPer1kTurnsUsd: number;
+  totalBnaOverheadUsd: number;
   billableUsd: number;
   grossMarginUsd: number;
   stripeReportedCount: number;
@@ -39,8 +46,15 @@ export interface UsageDashboardSummary {
     cacheReadInputTokens: number;
     cacheWriteInputTokens: number;
     cogsMicroUsd: number;
+    primaryCogsMicroUsd: number;
+    safetyOverheadMicroUsd: number;
     billableMicroUsd: number;
     cogsUsd: number;
+    primaryCogsUsd: number;
+    safetyOverheadUsd: number;
+    safetyOverheadPct: number;
+    safetyOverheadPer1kTurnsUsd: number;
+    totalBnaOverheadUsd: number;
     billableUsd: number;
     grossMarginUsd: number;
     blockedOrEscalated: number;
@@ -222,6 +236,8 @@ export abstract class BoundedUsageLedgerBase implements UsageStore {
     let cacheReadInputTokens = 0;
     let cacheWriteInputTokens = 0;
     let totalCogs = 0;
+    let totalPrimaryCogs = 0;
+    let totalSafetyOverhead = 0;
     let totalBillable = 0;
     let blockedOrEscalated = 0;
     let flagged = 0;
@@ -237,11 +253,25 @@ export abstract class BoundedUsageLedgerBase implements UsageStore {
         r.primaryOutputTokens +
         r.redTeamInputTokens +
         r.redTeamOutputTokens;
+      const primaryCogs =
+        r.primaryCogsMicroUsd ??
+        (r.primaryModel
+          ? calculateStageCogsMicroUsd({
+              model: r.primaryModel,
+              inputTokens: r.primaryInputTokens,
+              outputTokens: r.primaryOutputTokens,
+            })
+          : 0);
+      const safetyOverhead =
+        r.safetyOverheadMicroUsd ?? Math.max(0, r.cogsMicroUsd - primaryCogs);
+
       totalTurns += 1;
       totalTokens += tokens;
       cacheReadInputTokens += r.cacheReadInputTokens ?? 0;
       cacheWriteInputTokens += r.cacheWriteInputTokens ?? 0;
       totalCogs += r.cogsMicroUsd;
+      totalPrimaryCogs += primaryCogs;
+      totalSafetyOverhead += safetyOverhead;
       totalBillable += r.billableMicroUsd;
       if (r.action === "BLOCK" || r.action === "ESCALATE") blockedOrEscalated += 1;
       if (r.action === "FLAG") flagged += 1;
@@ -266,8 +296,15 @@ export abstract class BoundedUsageLedgerBase implements UsageStore {
           redTeamOutputTokens: 0,
           totalTokens: 0,
           cogsMicroUsd: 0,
+          primaryCogsMicroUsd: 0,
+          safetyOverheadMicroUsd: 0,
           billableMicroUsd: 0,
           cogsUsd: 0,
+          primaryCogsUsd: 0,
+          safetyOverheadUsd: 0,
+          safetyOverheadPct: 0,
+          safetyOverheadPer1kTurnsUsd: 0,
+          totalBnaOverheadUsd: 0,
           billableUsd: 0,
           grossMarginUsd: 0,
           stripeReportedCount: 0,
@@ -284,23 +321,43 @@ export abstract class BoundedUsageLedgerBase implements UsageStore {
       client.redTeamOutputTokens += r.redTeamOutputTokens;
       client.totalTokens += tokens;
       client.cogsMicroUsd += r.cogsMicroUsd;
+      client.primaryCogsMicroUsd += primaryCogs;
+      client.safetyOverheadMicroUsd += safetyOverhead;
       client.billableMicroUsd += r.billableMicroUsd;
       if (r.stripeReported) client.stripeReportedCount += 1;
     }
 
     const clients = Array.from(map.values())
-      .map((c) => ({
-        ...c,
-        cogsUsd: microUsdToUsd(c.cogsMicroUsd),
-        billableUsd: microUsdToUsd(c.billableMicroUsd),
-        grossMarginUsd: microUsdToUsd(c.billableMicroUsd - c.cogsMicroUsd),
-      }))
+      .map((c) => {
+        const primaryCogsUsd = microUsdToUsd(c.primaryCogsMicroUsd);
+        const safetyOverheadUsd = microUsdToUsd(c.safetyOverheadMicroUsd);
+        const billableUsd = microUsdToUsd(c.billableMicroUsd);
+        return {
+          ...c,
+          cogsUsd: microUsdToUsd(c.cogsMicroUsd),
+          primaryCogsUsd,
+          safetyOverheadUsd,
+          safetyOverheadPct:
+            c.primaryCogsMicroUsd > 0
+              ? Number(((c.safetyOverheadMicroUsd / c.primaryCogsMicroUsd) * 100).toFixed(1))
+              : 0,
+          safetyOverheadPer1kTurnsUsd:
+            c.turns > 0 ? Number(((safetyOverheadUsd / c.turns) * 1000).toFixed(4)) : 0,
+          totalBnaOverheadUsd: Number((billableUsd - primaryCogsUsd).toFixed(6)),
+          billableUsd,
+          grossMarginUsd: microUsdToUsd(c.billableMicroUsd - c.cogsMicroUsd),
+        };
+      })
       .sort((a, b) => b.billableMicroUsd - a.billableMicroUsd);
 
     const topTriggers: TriggerTelemetryStat[] = Array.from(triggerCounts.entries())
       .map(([triggerId, count]) => ({ triggerId, count }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 25);
+
+    const totalPrimaryCogsUsd = microUsdToUsd(totalPrimaryCogs);
+    const totalSafetyOverheadUsd = microUsdToUsd(totalSafetyOverhead);
+    const totalBillableUsd = microUsdToUsd(totalBillable);
 
     return {
       totals: {
@@ -309,9 +366,20 @@ export abstract class BoundedUsageLedgerBase implements UsageStore {
         cacheReadInputTokens,
         cacheWriteInputTokens,
         cogsMicroUsd: totalCogs,
+        primaryCogsMicroUsd: totalPrimaryCogs,
+        safetyOverheadMicroUsd: totalSafetyOverhead,
         billableMicroUsd: totalBillable,
         cogsUsd: microUsdToUsd(totalCogs),
-        billableUsd: microUsdToUsd(totalBillable),
+        primaryCogsUsd: totalPrimaryCogsUsd,
+        safetyOverheadUsd: totalSafetyOverheadUsd,
+        safetyOverheadPct:
+          totalPrimaryCogs > 0
+            ? Number(((totalSafetyOverhead / totalPrimaryCogs) * 100).toFixed(1))
+            : 0,
+        safetyOverheadPer1kTurnsUsd:
+          totalTurns > 0 ? Number(((totalSafetyOverheadUsd / totalTurns) * 1000).toFixed(4)) : 0,
+        totalBnaOverheadUsd: Number((totalBillableUsd - totalPrimaryCogsUsd).toFixed(6)),
+        billableUsd: totalBillableUsd,
         grossMarginUsd: microUsdToUsd(totalBillable - totalCogs),
         blockedOrEscalated,
         flagged,
@@ -346,12 +414,24 @@ export abstract class BoundedUsageLedgerBase implements UsageStore {
       "primary_output_tokens",
       "red_team_input_tokens",
       "red_team_output_tokens",
+      "base_agent_cogs_usd",
+      "bna_safety_overhead_usd",
       "cogs_usd",
       "billable_usd",
       "stripe_reported",
     ];
-    const rows = this.filter(opts).map((r) =>
-      [
+    const rows = this.filter(opts).map((r) => {
+      const pCogs =
+        r.primaryCogsMicroUsd ??
+        (r.primaryModel
+          ? calculateStageCogsMicroUsd({
+              model: r.primaryModel,
+              inputTokens: r.primaryInputTokens,
+              outputTokens: r.primaryOutputTokens,
+            })
+          : 0);
+      const sOverhead = r.safetyOverheadMicroUsd ?? Math.max(0, r.cogsMicroUsd - pCogs);
+      return [
         r.id,
         new Date(r.ts).toISOString(),
         r.clientId,
@@ -365,13 +445,15 @@ export abstract class BoundedUsageLedgerBase implements UsageStore {
         r.primaryOutputTokens,
         r.redTeamInputTokens,
         r.redTeamOutputTokens,
+        microUsdToUsd(pCogs).toFixed(6),
+        microUsdToUsd(sOverhead).toFixed(6),
         microUsdToUsd(r.cogsMicroUsd).toFixed(6),
         microUsdToUsd(r.billableMicroUsd).toFixed(6),
         r.stripeReported,
       ]
         .map(csvCell)
-        .join(","),
-    );
+        .join(",");
+    });
     return [headers.join(","), ...rows].join("\n");
   }
 }

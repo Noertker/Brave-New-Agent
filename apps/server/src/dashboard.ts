@@ -124,7 +124,12 @@ export function renderDashboardHtml(): string {
       <div class="card">
         <div class="kpi-label">Actual LLM COGS</div>
         <div class="kpi-value" id="kCogs">—</div>
-        <div class="kpi-sub">Primary + Red-Team combined</div>
+        <div class="kpi-sub" id="kBaseAgent">Base agent —</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">BNA Safety Overhead</div>
+        <div class="kpi-value amber" id="kOverhead">—</div>
+        <div class="kpi-sub" id="kOverheadSub">+0% vs base · $0/1K turns</div>
       </div>
       <div class="card">
         <div class="kpi-label">Billable Revenue</div>
@@ -186,7 +191,9 @@ export function renderDashboardHtml(): string {
               <th class="num">Turns</th>
               <th class="num">Primary Tok</th>
               <th class="num">Red-Team Tok</th>
-              <th class="num">COGS ($)</th>
+              <th class="num">Base Agent ($)</th>
+              <th class="num">BNA Overhead</th>
+              <th class="num">Total COGS ($)</th>
               <th class="num">Billable ($)</th>
               <th class="num">Simulated Bill ($)</th>
               <th class="num">Margin ($)</th>
@@ -195,7 +202,7 @@ export function renderDashboardHtml(): string {
             </tr>
           </thead>
           <tbody id="clientsBody">
-            <tr><td colspan="11" class="empty">Click Refresh to load usage.</td></tr>
+            <tr><td colspan="13" class="empty">Click Refresh to load usage.</td></tr>
           </tbody>
         </table>
       </div>
@@ -215,7 +222,9 @@ export function renderDashboardHtml(): string {
               <th>Verdict</th>
               <th>Provider</th>
               <th class="num">Tokens (P / RT)</th>
-              <th class="num">COGS ($)</th>
+              <th class="num">Base Agent ($)</th>
+              <th class="num">BNA Overhead</th>
+              <th class="num">Total COGS ($)</th>
               <th class="num">Billable ($)</th>
               <th>Stripe</th>
             </tr>
@@ -268,6 +277,11 @@ export function renderDashboardHtml(): string {
       document.getElementById("kTurns").textContent = fmtInt(t.turns);
       document.getElementById("kTokens").textContent = fmtInt(t.totalTokens) + " total tokens";
       document.getElementById("kCogs").textContent = fmtUsd(t.cogsUsd);
+      document.getElementById("kBaseAgent").textContent = "Base agent " + fmtUsd(t.primaryCogsUsd) + " alone";
+      document.getElementById("kOverhead").textContent = "+" + fmtUsd(t.safetyOverheadUsd);
+      document.getElementById("kOverheadSub").textContent =
+        "+" + Number(t.safetyOverheadPct || 0).toFixed(1) + "% vs base · $" +
+        Number(t.safetyOverheadPer1kTurnsUsd || 0).toFixed(3) + "/1K turns";
       document.getElementById("kBillable").textContent = fmtUsd(t.billableUsd);
       document.getElementById("kMargin").textContent = "Gross margin " + fmtUsd(t.grossMarginUsd);
       document.getElementById("kBlocked").textContent = fmtInt(t.blockedOrEscalated);
@@ -291,7 +305,7 @@ export function renderDashboardHtml(): string {
 
       const cb = document.getElementById("clientsBody");
       if (!summary.clients.length) {
-        cb.innerHTML = '<tr><td colspan="11" class="empty">No usage recorded in this window yet.</td></tr>';
+        cb.innerHTML = '<tr><td colspan="13" class="empty">No usage recorded in this window yet.</td></tr>';
       } else {
         cb.innerHTML = summary.clients.map((c) => {
           const sim = c.cogsUsd * mult + c.turns * flat;
@@ -302,6 +316,8 @@ export function renderDashboardHtml(): string {
             '<td class="num">' + fmtInt(c.turns) + "</td>" +
             '<td class="num">' + fmtInt(c.primaryInputTokens + c.primaryOutputTokens) + "</td>" +
             '<td class="num">' + fmtInt(c.redTeamInputTokens + c.redTeamOutputTokens) + "</td>" +
+            '<td class="num">' + fmtUsd(c.primaryCogsUsd) + "</td>" +
+            '<td class="num amber">+' + fmtUsd(c.safetyOverheadUsd) + " (+" + Number(c.safetyOverheadPct || 0).toFixed(1) + "%)</td>" +
             '<td class="num">' + fmtUsd(c.cogsUsd) + "</td>" +
             '<td class="num green">' + fmtUsd(c.billableUsd) + "</td>" +
             '<td class="num">' + fmtUsd(sim) + "</td>" +

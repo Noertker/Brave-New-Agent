@@ -219,7 +219,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
   });
 
   app.get("/v1/schema", async () => ({
-    version: "v12",
+    version: "v13",
     validationErrors: "Invalid request bodies return HTTP 400 JSON { error: 'invalid_request', details: string[] } before any SSE stream begins.",
     contracts: {
       ApprovedExcerpt: {
