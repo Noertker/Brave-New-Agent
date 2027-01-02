@@ -1,5 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { ApiKeyListSchema, type ApiKeyEntry, type BillingMode } from "@bna/shared";
+import {
+  ApiKeyListSchema,
+  type ApiKeyEntry,
+  type BillingMode,
+  type HashedApiKeyEntry,
+  type ModelTier,
+} from "@bna/shared";
 
 export type { ApiKeyEntry };
 
@@ -23,6 +29,7 @@ export interface AuthenticatedClient {
   dailyBudgetMicroUsd?: number;
   monthlyBudgetMicroUsd?: number;
   maxTurnsPerChat?: number;
+  modelTier?: ModelTier;
 }
 
 function sha256(value: string): Buffer {
@@ -63,11 +70,13 @@ export function extractBearerToken(
 }
 
 export class ApiKeyAuthenticator {
-  private readonly entries: Array<{ digest: Buffer; client: AuthenticatedClient }>;
+  private readonly staticEntries: Array<{ digest: Buffer; client: AuthenticatedClient }>;
+  private dynamicEntries: Array<{ digest: Buffer; client: AuthenticatedClient }> = [];
+  private revokedDigests = new Set<string>();
   private readonly adminDigest?: Buffer;
 
   constructor(private readonly config: AuthConfig) {
-    this.entries = config.apiKeys.map((entry) => ({
+    this.staticEntries = config.apiKeys.map((entry) => ({
       digest: sha256(entry.key),
       client: {
         clientId: entry.clientId,
@@ -80,13 +89,56 @@ export class ApiKeyAuthenticator {
         dailyBudgetMicroUsd: entry.dailyBudgetMicroUsd,
         monthlyBudgetMicroUsd: entry.monthlyBudgetMicroUsd,
         maxTurnsPerChat: entry.maxTurnsPerChat,
+        modelTier: entry.modelTier,
       },
     }));
     this.adminDigest = config.adminKey ? sha256(config.adminKey) : undefined;
   }
 
+  /**
+   * Hot-reloads SHA-256 hashed API keys from the control plane DB without restarting the server.
+   * Revoked digests also block matching keys from static env fallback.
+   */
+  setDynamicKeys(entries: HashedApiKeyEntry[]): void {
+    const active: Array<{ digest: Buffer; client: AuthenticatedClient }> = [];
+    const revoked = new Set<string>();
+    for (const entry of entries) {
+      const hex = entry.keyHash.toLowerCase();
+      if (entry.revokedAt) {
+        revoked.add(hex);
+        continue;
+      }
+      active.push({
+        digest: Buffer.from(hex, "hex"),
+        client: {
+          clientId: entry.clientId,
+          allowedTemplates: entry.allowedTemplates,
+          rateLimitPerMinute: entry.rateLimitPerMinute,
+          stripeCustomerId: entry.stripeCustomerId,
+          billingMode: entry.billingMode ?? "markup",
+          markupMultiplier: entry.markupMultiplier ?? 3,
+          baseFeePerTurnMicroUsd: entry.baseFeePerTurnMicroUsd ?? 0,
+          dailyBudgetMicroUsd: entry.dailyBudgetMicroUsd,
+          monthlyBudgetMicroUsd: entry.monthlyBudgetMicroUsd,
+          maxTurnsPerChat: entry.maxTurnsPerChat,
+          modelTier: entry.modelTier,
+        },
+      });
+    }
+    this.dynamicEntries = active;
+    this.revokedDigests = revoked;
+  }
+
+  get dynamicKeyCount(): number {
+    return this.dynamicEntries.length;
+  }
+
   get enabled(): boolean {
-    return this.entries.length > 0 || !this.config.allowUnauthenticated;
+    return (
+      this.staticEntries.length > 0 ||
+      this.dynamicEntries.length > 0 ||
+      !this.config.allowUnauthenticated
+    );
   }
 
   get adminAuthEnabled(): boolean {
@@ -106,8 +158,18 @@ export class ApiKeyAuthenticator {
     }
     if (!token) return null;
     const candidate = sha256(token);
+    if (this.revokedDigests.has(candidate.toString("hex"))) {
+      return null;
+    }
+    // Check dynamic control-plane keys first so live cap/tier edits override static env entries
     let matched: AuthenticatedClient | null = null;
-    for (const entry of this.entries) {
+    for (const entry of this.dynamicEntries) {
+      if (entry.digest.length === candidate.length && timingSafeEqual(entry.digest, candidate)) {
+        matched = entry.client;
+      }
+    }
+    if (matched) return matched;
+    for (const entry of this.staticEntries) {
       if (timingSafeEqual(entry.digest, candidate)) {
         matched = entry.client;
       }

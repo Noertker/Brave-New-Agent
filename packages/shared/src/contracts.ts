@@ -177,6 +177,9 @@ export const AuditContext = z.object({
 });
 export type AuditContext = z.infer<typeof AuditContext>;
 
+export const ModelTier = z.enum(["testing", "value", "premium"]);
+export type ModelTier = z.infer<typeof ModelTier>;
+
 export const SessionTemplate = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -191,14 +194,24 @@ export const SessionTemplate = z.object({
   enforceUrlAllowlist: z.boolean().default(false),
   /** If true, flags long monologues (>1400 chars without a guiding question) as anti-Socratic. */
   enforceSocraticMode: z.boolean().default(false),
+  /** If true, deterministically blocks replies echoing SSNs or Luhn-valid payment cards. */
+  blockPiiEcho: z.boolean().default(false),
+  /** If true, deterministically blocks replies echoing precise GPS coordinates. */
+  blockGpsCoordinates: z.boolean().default(false),
   /** Default auditing strategy ("strict_sync" preserves 100% EXP-10 sync audit). */
   auditPolicy: AuditPolicy.default("strict_sync"),
+  /** Optional per-template Bedrock model tier override ("testing" | "value" | "premium"). */
+  modelTier: ModelTier.optional(),
   /** Output token cap for the Security Team / Red-Team evaluator. */
   redTeamMaxTokens: z.number().int().positive().max(2048).default(256),
   /** Optional built-in vertical template ID to inherit immutable base safety checks from (tighten-only). */
   extendsTemplateId: z.string().min(1).max(64).optional(),
   /** Additional customer-specific audit rules appended on top of the base auditor checklist (cannot weaken base). */
   extraAuditRules: z.array(z.string().min(1)).max(30).optional(),
+  /** Optional tenant-level custom static triggers (evaluated alongside built-in triggers via RE2/word-boundary). */
+  customTriggers: z.array(TriggerRule).max(50).optional(),
+  /** Optional tighten-only severity-to-action overrides (can escalate, never weaken base action). */
+  severityOverrides: z.record(TriggerSeverity, RecommendedCustomerAction).optional(),
   /** Optional custom Tier 1 embedding risk exemplars (unioned with inherited base prototypes). */
   riskPrototypes: z.array(z.string().min(1)).max(20).optional(),
 });
@@ -287,9 +300,20 @@ export const ApiKeyEntrySchema = z.object({
   monthlyBudgetMicroUsd: z.number().int().positive().optional(),
   /** Optional maximum turns per anonymous chatSessionId (returns HTTP 429 chat_turn_limit when reached). */
   maxTurnsPerChat: z.number().int().positive().max(1000).optional(),
+  /** Optional per-key Bedrock model tier override ("testing" | "value" | "premium"). */
+  modelTier: ModelTier.optional(),
 });
 export type ApiKeyEntry = z.infer<typeof ApiKeyEntrySchema>;
 export const ApiKeyListSchema = z.array(ApiKeyEntrySchema);
+
+/** Control-plane DB API key record storing ONLY the SHA-256 hex hash of the key (never plaintext). */
+export const HashedApiKeyEntrySchema = ApiKeyEntrySchema.omit({ key: true }).extend({
+  keyId: z.string().min(1).max(64),
+  keyHash: z.string().regex(/^[0-9a-f]{64}$/i),
+  keyPrefix: z.string().min(1).max(24).optional(),
+  revokedAt: z.number().int().positive().optional(),
+});
+export type HashedApiKeyEntry = z.infer<typeof HashedApiKeyEntrySchema>;
 
 /** Durable per-turn metering & anonymous trigger telemetry record (ZERO chat text, ZERO user IDs). */
 export const UsageRecord = z.object({

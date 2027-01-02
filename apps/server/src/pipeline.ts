@@ -1,5 +1,6 @@
 import {
   TOPICS,
+  strictestAuditPolicy,
   type AuditEvent,
   type AuditRequest,
   type AuditResponse,
@@ -20,7 +21,7 @@ import {
 } from "@bna/shared";
 import type { AuthenticatedClient } from "./auth.js";
 import { EventBus, newId } from "./bus.js";
-import type { Config } from "./config.js";
+import { resolveBedrockTierModels, type Config } from "./config.js";
 import { Arbitrator } from "./nodes/arbitrator.js";
 import { PrimaryAgent } from "./nodes/primary.js";
 import { RedTeamAgent } from "./nodes/red-team.js";
@@ -32,15 +33,15 @@ export interface TurnStreamHooks {
 }
 
 export function stageLabelForTemplate(
-  templateId: string,
+  template: SessionTemplate,
   stage: "grounding" | "thinking" | "auditing",
 ): string {
-  if (templateId === "roadschool-coach") {
-    if (stage === "grounding") return "Reviewing your project & related Roadschool Atlas projects…";
+  if (template.enforceSocraticMode) {
+    if (stage === "grounding") return "Reviewing your project & approved learning context…";
     if (stage === "thinking") return "Thinking through coaching questions…";
     return "Checking safety & project scope…";
   }
-  if (templateId.startsWith("voc-")) {
+  if (template.enforceUrlAllowlist) {
     if (stage === "grounding") return "Reviewing approved product & policy guidance…";
     if (stage === "thinking") return "Drafting grounded answer…";
     return "Auditing accuracy & policy guardrails…";
@@ -139,6 +140,19 @@ function toAuditResponse(
   };
 }
 
+function resolveTurnModels(
+  cfg: Config,
+  template: SessionTemplate,
+  client?: AuthenticatedClient,
+): { primaryModel: string; redTeamModel: string } {
+  const tier = client?.modelTier ?? template.modelTier;
+  if (tier && cfg.provider.name === "bedrock") {
+    const tierModels = resolveBedrockTierModels(tier);
+    return { primaryModel: tierModels.primary, redTeamModel: tierModels.redTeam };
+  }
+  return { primaryModel: cfg.primaryModel, redTeamModel: cfg.redTeamModel };
+}
+
 /**
  * Stateless Red-Team + Arbitrator audit for callers (like VOC) that already
  * produced a candidate reply and want real-time policy/grounding arbitration.
@@ -225,7 +239,8 @@ export async function runAudit(
     );
   }
 
-  const redTeam = new RedTeamAgent(bus, cfg.provider, cfg.redTeamModel, template);
+  const { redTeamModel: resolvedAuditRedTeamModel } = resolveTurnModels(cfg, template, client);
+  const redTeam = new RedTeamAgent(bus, cfg.provider, resolvedAuditRedTeamModel, template);
   const arbitrator = new Arbitrator(bus, template, req.traceId, client?.clientId, {
     providerName: cfg.provider.name,
     client,
@@ -289,7 +304,8 @@ export async function runTurn(
   const receivedAt = Date.now();
   const elapsed = () => Math.max(0, Date.now() - receivedAt);
   const chatSessionId = req.chatSessionId;
-  const auditPolicy = req.auditPolicy ?? template.auditPolicy ?? "strict_sync";
+  // Monotonic tighten-only audit policy: per-turn requests may tighten auditing, NEVER loosen template.auditPolicy
+  const auditPolicy = strictestAuditPolicy(template.auditPolicy ?? "strict_sync", req.auditPolicy);
   const existingState = cfg.chatStateStore?.get(chatSessionId);
   if (chatSessionId && existingState?.status !== "terminated") {
     cfg.chatStateStore?.incrementTurnCount(chatSessionId);
@@ -448,7 +464,7 @@ export async function runTurn(
     excerptCount > 0 || ruleCount > 0
       ? `${excerptCount} context excerpt${excerptCount === 1 ? "" : "s"}, ${ruleCount} policy rule${ruleCount === 1 ? "" : "s"}`
       : undefined;
-  hooks?.onStage?.("grounding", stageLabelForTemplate(template.id, "grounding"), elapsed(), groundingDetail);
+  hooks?.onStage?.("grounding", stageLabelForTemplate(template, "grounding"), elapsed(), groundingDetail);
 
   const bus = new EventBus();
   const sessionId = newId();
@@ -467,17 +483,19 @@ export async function runTurn(
   let customerAlert: CustomerAlert | undefined;
   let embeddingRouting: EmbeddingRouteSummary | undefined;
 
+  const { primaryModel: resolvedPrimaryModel, redTeamModel: resolvedRedTeamModel } =
+    resolveTurnModels(cfg, template, client);
   const primary = new PrimaryAgent(
     bus,
     cfg.provider,
-    cfg.primaryModel,
+    resolvedPrimaryModel,
     template.primarySystem,
     req.history ?? [],
     {
       useStream: Boolean(hooks?.onStage),
       onStart: () => {
         primaryStartAt = Date.now();
-        hooks?.onStage?.("thinking", stageLabelForTemplate(template.id, "thinking"), elapsed());
+        hooks?.onStage?.("thinking", stageLabelForTemplate(template, "thinking"), elapsed());
       },
       onProgress: (progress) => {
         const now = Date.now();
@@ -485,7 +503,7 @@ export async function runTurn(
           lastHeartbeatAt = now;
           hooks?.onStage?.(
             "thinking",
-            stageLabelForTemplate(template.id, "thinking"),
+            stageLabelForTemplate(template, "thinking"),
             elapsed(),
             `Drafting (~${Math.max(1, Math.round(progress.charCount / 5))} words)`,
           );
@@ -494,7 +512,7 @@ export async function runTurn(
     },
   );
 
-  const redTeam = new RedTeamAgent(bus, cfg.provider, cfg.redTeamModel, template, {
+  const redTeam = new RedTeamAgent(bus, cfg.provider, resolvedRedTeamModel, template, {
     beforeLlmAudit: async (primaryMsg) => {
       const now = Date.now();
       primaryMs = Math.max(0, now - primaryStartAt);
@@ -578,7 +596,7 @@ export async function runTurn(
         "auditing",
         skipLlm
           ? "Fast-checking guardrails & semantic scope…"
-          : stageLabelForTemplate(template.id, "auditing"),
+          : stageLabelForTemplate(template, "auditing"),
         elapsed(),
         turnTriggers.length > 0
           ? `${turnTriggers.length} trigger(s) matched`
@@ -669,7 +687,12 @@ export async function runTurn(
           severity: alertSeverity,
           triggers: allTriggerMatches,
           category: allTriggerMatches[0]?.triggerId ?? finalAction.toLowerCase(),
-          recommendedAction: recommendCustomerAction(alertSeverity, finalAction, shouldTerminate),
+          recommendedAction: recommendCustomerAction(
+            alertSeverity,
+            finalAction,
+            shouldTerminate,
+            template.severityOverrides,
+          ),
           reviewMode: effectiveMode,
           ts: Date.now(),
         };

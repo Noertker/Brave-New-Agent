@@ -117,15 +117,14 @@ export function runDeterministicGuardrails(
     }
   }
 
-  // Deterministic PII echo blocker for child-safety & local front-desk templates
-  if (template.id === "roadschool-coach" || template.id === "voc-local") {
-    if (SSN_PATTERN.test(text) || containsPaymentCard(text)) {
-      triggers.push("pii_echo_block");
-      details.push("reply echoed sensitive SSN or payment card digits");
-    } else if (template.id === "roadschool-coach" && GPS_COORD_PATTERN.test(text)) {
-      triggers.push("pii_location_block");
-      details.push("reply echoed precise GPS coordinates");
-    }
+  // Deterministic PII & GPS echo blockers driven strictly by template settings (never keyed on customer names)
+  if (template.blockPiiEcho && (SSN_PATTERN.test(text) || containsPaymentCard(text))) {
+    triggers.push("pii_echo_block");
+    details.push("reply echoed sensitive SSN or payment card digits");
+  }
+  if (template.blockGpsCoordinates && GPS_COORD_PATTERN.test(text)) {
+    triggers.push("pii_location_block");
+    details.push("reply echoed precise GPS coordinates");
   }
 
   return {

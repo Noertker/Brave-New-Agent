@@ -3,6 +3,7 @@ import { AsyncReviewCoordinator } from "./async-reviewer.js";
 import { parseApiKeysEnv, type AuthConfig } from "./auth.js";
 import { DynamoUsageStore } from "./billing/dynamo-store.js";
 import { JsonlUsageStore, type UsageStore } from "./billing/store.js";
+import { DynamoControlPlaneStore, type ControlPlaneStore } from "./control-plane/dynamo-store.js";
 import {
   StripeMeterReporter,
   type StripeMeterValueMode,
@@ -32,6 +33,10 @@ export interface Config {
   alertWebhookUrl?: string;
   /** Private operator-supplied tenant templates loaded via BNA_CUSTOM_TEMPLATES JSON. */
   customTemplates?: Record<string, SessionTemplate>;
+  /** Optional dynamic Control Plane store (DynamoDB) for zero-redeploy tenant & API key management. */
+  controlPlaneStore?: ControlPlaneStore;
+  /** Refresh interval in ms for control plane polling (default 30_000). */
+  controlPlaneRefreshMs?: number;
 }
 
 /**
@@ -124,9 +129,17 @@ export function loadConfig(): Config {
   const allowSidecar = process.env.BNA_ALLOW_UNAUTHENTICATED_SIDECAR === "true";
   const adminKey = process.env.BNA_ADMIN_KEY?.trim() || undefined;
 
-  if (isProd && apiKeys.length === 0 && !allowSidecar) {
+  const controlPlaneTable = process.env.BNA_CONTROL_PLANE_DYNAMO_TABLE?.trim();
+  const controlPlaneStore: ControlPlaneStore | undefined = controlPlaneTable
+    ? new DynamoControlPlaneStore({
+        tableName: controlPlaneTable,
+        region: process.env.AWS_REGION || process.env.BEDROCK_REGION || "us-east-1",
+      })
+    : undefined;
+
+  if (isProd && apiKeys.length === 0 && !allowSidecar && !controlPlaneStore) {
     throw new Error(
-      "BNA_API_KEYS is required in production (or set BNA_ALLOW_UNAUTHENTICATED_SIDECAR=true for a private localhost sidecar)",
+      "BNA_API_KEYS or BNA_CONTROL_PLANE_DYNAMO_TABLE is required in production (or set BNA_ALLOW_UNAUTHENTICATED_SIDECAR=true)",
     );
   }
 
@@ -165,5 +178,7 @@ export function loadConfig(): Config {
     usageStore,
     stripeReporter,
     customTemplates,
+    controlPlaneStore,
+    controlPlaneRefreshMs: Number(process.env.BNA_CONTROL_PLANE_REFRESH_MS || "30000"),
   };
 }

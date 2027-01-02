@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { BUILTIN_TEMPLATES } from "@bna/shared";
 import { buildServer } from "./app.js";
 import { calculateStageCogsMicroUsd } from "./billing/pricing.js";
 import { JsonlUsageStore } from "./billing/store.js";
@@ -58,6 +59,12 @@ function makeConfig(
     redTeamModel: "red-team-model",
     usageStore,
     chatStateStore,
+    customTemplates: {
+      "edtech-socratic-coach": {
+        ...BUILTIN_TEMPLATES["edtech-socratic-coach"],
+        auditPolicy: "adaptive_triggers",
+      },
+    },
     auth: {
       allowUnauthenticated: false,
       adminKey: "admin_secret_test_key_123456",

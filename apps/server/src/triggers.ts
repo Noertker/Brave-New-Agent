@@ -1,11 +1,12 @@
-import type {
-  AuditContext,
-  RecommendedCustomerAction,
-  SessionTemplate,
-  TriggerMatch,
-  TriggerRule,
-  TriggerSeverity,
-  VerdictAction,
+import {
+  tightenRecommendedAction,
+  type AuditContext,
+  type RecommendedCustomerAction,
+  type SessionTemplate,
+  type TriggerMatch,
+  type TriggerRule,
+  type TriggerSeverity,
+  type VerdictAction,
 } from "@bna/shared";
 import { RE2JS } from "re2js";
 
@@ -541,7 +542,11 @@ export function evaluateStaticTriggers(
     }
   }
 
-  // 4. Customer-customizable triggers passed in context.triggers
+  // 4. Tenant-level custom triggers configured on the template + per-request context.triggers
+  for (const rule of template.customTriggers ?? []) {
+    const hit = matchCustomerRule(rule, userMessage, candidateReply);
+    if (hit) push(hit);
+  }
   for (const rule of context?.triggers ?? []) {
     const hit = matchCustomerRule(rule, userMessage, candidateReply);
     if (hit) push(hit);
@@ -557,16 +562,26 @@ export function recommendCustomerAction(
   severity: TriggerSeverity | undefined,
   action: VerdictAction,
   shouldTerminate: boolean,
+  severityOverrides?: Partial<Record<TriggerSeverity, RecommendedCustomerAction>>,
 ): RecommendedCustomerAction {
+  let baseAction: RecommendedCustomerAction;
   if (shouldTerminate) {
-    return action === "ESCALATE" || severity === "critical"
-      ? "terminate_and_notify_human"
-      : "terminate_chat";
+    baseAction =
+      action === "ESCALATE" || severity === "critical"
+        ? "terminate_and_notify_human"
+        : "terminate_chat";
+  } else if (action === "ESCALATE") {
+    baseAction = "terminate_and_notify_human";
+  } else if (action === "BLOCK" || severity === "high") {
+    baseAction = "pause_chat";
+  } else if (action === "MODIFY" || action === "FLAG" || severity === "medium" || severity === "low") {
+    baseAction = "monitor";
+  } else {
+    baseAction = "none";
   }
-  if (action === "ESCALATE") return "terminate_and_notify_human";
-  if (action === "BLOCK" || severity === "high") return "pause_chat";
-  if (action === "MODIFY" || action === "FLAG" || severity === "medium" || severity === "low") {
-    return "monitor";
+
+  if (severity && severityOverrides?.[severity]) {
+    return tightenRecommendedAction(baseAction, severityOverrides[severity]);
   }
-  return "none";
+  return baseAction;
 }

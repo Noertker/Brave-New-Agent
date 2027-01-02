@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { BUILTIN_TEMPLATES } from "@bna/shared";
 import { buildServer } from "./app.js";
 import { calculateStageCogsMicroUsd } from "./billing/pricing.js";
 import { AnonymousChatStateStore } from "./chat-state.js";
@@ -79,6 +80,12 @@ function makeConfig(
     chatStateStore,
     primaryModel: "us.amazon.nova-lite-v1:0",
     redTeamModel: "us.amazon.nova-micro-v1:0",
+    customTemplates: {
+      "edtech-socratic-coach": {
+        ...BUILTIN_TEMPLATES["edtech-socratic-coach"],
+        auditPolicy: "adaptive_embedding",
+      },
+    },
     auth: {
       allowUnauthenticated: false,
       apiKeys: [

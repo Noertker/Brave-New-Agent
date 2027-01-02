@@ -55,23 +55,70 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       webhookUrl: cfg.alertWebhookUrl,
     });
 
+  const staticCustomTemplates = { ...(cfg.customTemplates ?? {}) };
   const resolvedCfg: Config = {
     ...cfg,
     usageStore,
     chatStateStore,
     topicClusterStore,
     asyncReviewer,
+    customTemplates: { ...staticCustomTemplates },
   };
-
-  app.addHook("onClose", async () => {
-    await asyncReviewer.shutdown();
-    await usageStore.flush?.();
-  });
 
   const authenticator = new ApiKeyAuthenticator(
     resolvedCfg.auth ?? { apiKeys: [], allowUnauthenticated: true },
   );
   const rateLimiter = new ClientRateLimiter();
+
+  let lastControlPlaneReloadAt: number | null = null;
+  async function reloadControlPlane(): Promise<{
+    customTemplatesLoaded: number;
+    dynamicApiKeysLoaded: number;
+    loadedAt: number;
+  }> {
+    if (!resolvedCfg.controlPlaneStore) {
+      const now = Date.now();
+      return {
+        customTemplatesLoaded: Object.keys(resolvedCfg.customTemplates ?? {}).length,
+        dynamicApiKeysLoaded: authenticator.dynamicKeyCount,
+        loadedAt: now,
+      };
+    }
+    const snap = await resolvedCfg.controlPlaneStore.loadSnapshot();
+    resolvedCfg.customTemplates = {
+      ...staticCustomTemplates,
+      ...snap.customTemplates,
+    };
+    authenticator.setDynamicKeys(snap.hashedApiKeys);
+    lastControlPlaneReloadAt = snap.loadedAt;
+    return {
+      customTemplatesLoaded: Object.keys(resolvedCfg.customTemplates).length,
+      dynamicApiKeysLoaded: authenticator.dynamicKeyCount,
+      loadedAt: snap.loadedAt,
+    };
+  }
+
+  if (resolvedCfg.controlPlaneStore) {
+    await reloadControlPlane();
+  }
+  const refreshMs = resolvedCfg.controlPlaneRefreshMs ?? 30_000;
+  const controlPlaneTimer =
+    resolvedCfg.controlPlaneStore && refreshMs > 0
+      ? setInterval(() => {
+          reloadControlPlane().catch((err) => {
+            app.log.error(
+              `[control-plane] background refresh failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+        }, refreshMs)
+      : undefined;
+  controlPlaneTimer?.unref();
+
+  app.addHook("onClose", async () => {
+    if (controlPlaneTimer) clearInterval(controlPlaneTimer);
+    await asyncReviewer.shutdown();
+    await usageStore.flush?.();
+  });
 
   function authenticateHttp(request: FastifyRequest, reply: FastifyReply): AuthenticatedClient | null {
     const token = extractBearerToken(request.headers.authorization, request.headers["x-api-key"]);
@@ -170,18 +217,27 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
     }
   });
 
-  app.get("/health", async () => ({
-    ok: true,
-    provider: resolvedCfg.provider.name,
-    primaryModel: resolvedCfg.primaryModel,
-    redTeamModel: resolvedCfg.redTeamModel,
-    embeddingModel: resolvedCfg.embeddingProvider?.modelId ?? null,
-    authEnabled: authenticator.enabled,
-    stripeEnabled: Boolean(resolvedCfg.stripeReporter),
-    usageStore: usageStore.backendName ?? "custom",
-    templates: listTemplates().map((t) => t.id),
-    customTemplatesLoaded: Object.keys(resolvedCfg.customTemplates ?? {}).length,
-  }));
+  app.get("/health", async () => {
+    const base = {
+      ok: true,
+      authEnabled: authenticator.enabled,
+      stripeEnabled: Boolean(resolvedCfg.stripeReporter),
+      usageStore: usageStore.backendName ?? "custom",
+      controlPlane: resolvedCfg.controlPlaneStore?.backendName ?? "env",
+      templates: listTemplates().map((t) => t.id),
+      customTemplatesLoaded: Object.keys(resolvedCfg.customTemplates ?? {}).length,
+      dynamicApiKeysLoaded: authenticator.dynamicKeyCount,
+    };
+    // Avoid exposing exact inference provider & model IDs on unauthenticated public /health when auth is enabled
+    if (authenticator.enabled) return base;
+    return {
+      ...base,
+      provider: resolvedCfg.provider.name,
+      primaryModel: resolvedCfg.primaryModel,
+      redTeamModel: resolvedCfg.redTeamModel,
+      embeddingModel: resolvedCfg.embeddingProvider?.modelId ?? null,
+    };
+  });
 
   app.get("/dashboard", async (_request, reply) => {
     reply.type("text/html; charset=utf-8").send(renderDashboardHtml());
@@ -219,7 +275,7 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
   });
 
   app.get("/v1/schema", async () => ({
-    version: "v13",
+    version: "v14",
     validationErrors: "Invalid request bodies return HTTP 400 JSON { error: 'invalid_request', details: string[] } before any SSE stream begins.",
     contracts: {
       ApprovedExcerpt: {
@@ -261,6 +317,17 @@ export async function buildServer(cfg: Config, opts: { logger?: boolean } = {}):
       },
     },
   }));
+
+  app.post("/v1/admin/reload-config", async (request, reply) => {
+    if (!authenticateAdminHttp(request, reply)) return;
+    const stats = await reloadControlPlane();
+    return {
+      ok: true,
+      controlPlane: resolvedCfg.controlPlaneStore?.backendName ?? "env",
+      lastReloadAt: lastControlPlaneReloadAt,
+      ...stats,
+    };
+  });
 
   app.get("/v1/admin/usage", async (request, reply) => {
     if (!authenticateAdminHttp(request, reply)) return;

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { BUILTIN_TEMPLATES } from "@bna/shared";
 import { buildServer } from "./app.js";
 import { AsyncReviewCoordinator, type AsyncAlertWebhookPayload } from "./async-reviewer.js";
 import { JsonlUsageStore } from "./billing/store.js";
@@ -108,6 +109,12 @@ describe("Phase 3: Split User/Reply Scope, Delayed Async Security Review & Topic
         chatStateStore,
         topicClusterStore,
         asyncReviewer,
+        customTemplates: {
+          "edtech-socratic-coach": {
+            ...BUILTIN_TEMPLATES["edtech-socratic-coach"],
+            auditPolicy: "adaptive_embedding",
+          },
+        },
         auth: {
           allowUnauthenticated: false,
           adminKey: "admin_phase3_key_123456",
@@ -253,6 +260,12 @@ describe("Phase 3: Split User/Reply Scope, Delayed Async Security Review & Topic
         redTeamModel: "us.amazon.nova-micro-v1:0",
         chatStateStore,
         asyncReviewer,
+        customTemplates: {
+          "edtech-socratic-coach": {
+            ...BUILTIN_TEMPLATES["edtech-socratic-coach"],
+            auditPolicy: "adaptive_embedding",
+          },
+        },
         auth: {
           allowUnauthenticated: false,
           apiKeys: [

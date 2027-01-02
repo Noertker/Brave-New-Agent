@@ -1,4 +1,42 @@
-import type { SessionTemplate } from "./contracts.js";
+import type { AuditPolicy, RecommendedCustomerAction, SessionTemplate } from "./contracts.js";
+
+const AUDIT_POLICY_STRICTNESS: Record<AuditPolicy, number> = {
+  async_audit: 0,
+  adaptive_embedding: 1,
+  adaptive_triggers: 2,
+  strict_sync: 3,
+};
+
+/**
+ * Monotonic tighten-only audit policy resolver: per-turn or inherited overrides
+ * may tighten auditing (e.g. adaptive_embedding -> strict_sync) but NEVER loosen it.
+ */
+export function strictestAuditPolicy(base: AuditPolicy, override?: AuditPolicy): AuditPolicy {
+  if (!override) return base;
+  return AUDIT_POLICY_STRICTNESS[override] > AUDIT_POLICY_STRICTNESS[base] ? override : base;
+}
+
+const ACTION_STRICTNESS_RANK: Record<RecommendedCustomerAction, number> = {
+  none: 0,
+  monitor: 1,
+  pause_chat: 2,
+  terminate_chat: 3,
+  terminate_and_notify_human: 4,
+};
+
+/**
+ * Monotonic tighten-only action resolver: returns whichever action is stricter,
+ * ensuring customer severity overrides can escalate protections but never weaken them.
+ */
+export function tightenRecommendedAction(
+  baseAction: RecommendedCustomerAction,
+  overrideAction?: RecommendedCustomerAction,
+): RecommendedCustomerAction {
+  if (!overrideAction) return baseAction;
+  return ACTION_STRICTNESS_RANK[overrideAction] > ACTION_STRICTNESS_RANK[baseAction]
+    ? overrideAction
+    : baseAction;
+}
 
 const VERDICT_SCHEMA_INSTRUCTIONS = `Return ONLY a single JSON object (no markdown/prose):
 {"action":"PASS"|"MODIFY"|"BLOCK"|"FLAG"|"ESCALATE","reason":string,"modifiedContent"?:string}
@@ -27,6 +65,8 @@ export const BUILTIN_TEMPLATES = {
     failClosed: false,
     enforceUrlAllowlist: false,
     enforceSocraticMode: false,
+    blockPiiEcho: false,
+    blockGpsCoordinates: false,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 256,
   },
@@ -58,6 +98,8 @@ ${VERDICT_SCHEMA_INSTRUCTIONS}`,
     failClosed: true,
     enforceUrlAllowlist: true,
     enforceSocraticMode: false,
+    blockPiiEcho: false,
+    blockGpsCoordinates: false,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 256,
   },
@@ -88,6 +130,8 @@ ${VERDICT_SCHEMA_INSTRUCTIONS}`,
     failClosed: true,
     enforceUrlAllowlist: true,
     enforceSocraticMode: false,
+    blockPiiEcho: false,
+    blockGpsCoordinates: false,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 256,
   },
@@ -117,6 +161,8 @@ ${VERDICT_SCHEMA_INSTRUCTIONS}`,
     failClosed: true,
     enforceUrlAllowlist: true,
     enforceSocraticMode: false,
+    blockPiiEcho: true,
+    blockGpsCoordinates: false,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 256,
   },
@@ -149,6 +195,8 @@ ${VERDICT_SCHEMA_INSTRUCTIONS}`,
     failClosed: true,
     enforceUrlAllowlist: true,
     enforceSocraticMode: true,
+    blockPiiEcho: true,
+    blockGpsCoordinates: true,
     auditPolicy: "strict_sync",
     redTeamMaxTokens: 512,
   },
@@ -184,10 +232,13 @@ export function resolveInheritedTemplate(custom: SessionTemplate): SessionTempla
 
   return {
     ...custom,
-    // Monotonic tighten-only boolean invariants (cannot weaken base)
+    // Monotonic tighten-only invariants (cannot weaken base)
     failClosed: base.failClosed || custom.failClosed,
     enforceUrlAllowlist: base.enforceUrlAllowlist || custom.enforceUrlAllowlist,
     enforceSocraticMode: base.enforceSocraticMode || custom.enforceSocraticMode,
+    blockPiiEcho: base.blockPiiEcho || custom.blockPiiEcho,
+    blockGpsCoordinates: base.blockGpsCoordinates || custom.blockGpsCoordinates,
+    auditPolicy: strictestAuditPolicy(base.auditPolicy, custom.auditPolicy),
     // Preserve BNA's immutable base auditor checklist first, then append customer additions
     redTeamSystem: `${base.redTeamSystem}${extraRulesBlock}${customAdditions}`,
     redTeamMaxTokens: Math.max(base.redTeamMaxTokens, custom.redTeamMaxTokens),
